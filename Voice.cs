@@ -156,7 +156,7 @@ class Voice : Form {
         try{
             var names=await Installed();
             models.Items.AddRange(names.ToArray());
-            models.SelectedIndex=Math.Max(0,names.IndexOf(Preferred));
+            models.SelectedIndex=names.Contains("qwen3.5:9b") ? names.IndexOf("qwen3.5:9b") : Math.Max(0,names.IndexOf(Preferred));
             Ready("On device   /   Start voice or type a message");
         }catch(Exception e){status.Text="Check Ollama and retry. "+e.Message;mic.Text="Retry";mic.Enabled=true;}
     }
@@ -231,6 +231,7 @@ class Voice : Form {
         }finally{current.Dispose();}
     }
 }
+
 
 
 
