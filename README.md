@@ -22,11 +22,13 @@ Whisper Small English uses four decoding beams. For names or jargon, optionally 
 
 ## Tools and privacy
 
-**Web** starts checked on each launch. Uncheck it to keep questions offline. Explicit search phrases and some timely topics such as weather or latest news send the current question (possibly with the search prefix stripped) to Bing, with DuckDuckGo, Yahoo and Startpage as fallbacks. Audio and previous turns stay on the computer. Search results are snippets and links, not full page verification. Check the displayed sources. The app does not send commands based on web results or model output.
+**Web** starts checked on each launch. Uncheck it to keep questions offline. Explicit search phrases and some timely topics such as weather or latest news send the current question (possibly with the search prefix stripped) to Bing, with DuckDuckGo, Yahoo and Startpage as fallbacks. Audio and previous turns stay on the computer. The reader opens public pages from search results, news feeds or pasted URLs and shows up to four numbered sources. For broad news it checks BBC and Guardian world feeds, or ABC and Guardian Australia for Australian coverage. It sends selected passages from those pages to the local model. Follow-ups can reuse the latest pages from memory. Check publication dates and sources. Login prompts, paywalls, script-only sites, PDFs and access blocks may prevent reading. The reader has no browser cookies and rejects local network addresses. The app does not send commands based on web results or model output.
 
 Try these English requests:
 
-- “Search the web for local AI news.”
+- “Research the latest Australian news.”
+- “Tell me more about the second article.”
+- Paste a full https:// link and ask a specific question about the page.
 - “Open Calculator.” or “Open Notepad.”
 - “List Docker containers.” or “Show Docker images.”
 - “Docker restart demo.” or “Stop Docker container demo.”

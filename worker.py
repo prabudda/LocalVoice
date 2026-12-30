@@ -1,21 +1,6 @@
 """Private pipe worker. Only search mode has network access by design."""
 import base64, io, json, re, sys, wave
 
-def search(query):
-    import urllib.request, urllib.parse, xml.etree.ElementTree as ET
-    url = "https://www.bing.com/search?format=rss&q=" + urllib.parse.quote_plus(query)
-    try:
-        with urllib.request.urlopen(url, timeout=4) as response:
-            items = ET.fromstring(response.read(1000000)).findall("./channel/item")
-        hits = [dict(title=i.findtext("title",""), body=i.findtext("description",""),
-                     href=i.findtext("link","")) for i in items[:5]]
-        if not hits:
-            raise ValueError("Empty results")
-    except (OSError, ValueError, ET.ParseError):
-        from ddgs import DDGS
-        hits = DDGS(timeout=4).text(query, max_results=5, backend="duckduckgo,yahoo,startpage")
-    return "\n".join(f"{h['title']} — {h['body'][:360]}\n{h['href']}" for h in hits if h['href'].startswith(('https://','http://')))
-
 def audio(text):
     text = re.sub(r'https?://\S+|[`*#]', '', text).strip() or 'See the link on screen.'
     samples, rate = engine.create(text, voice="af_heart", speed=1.06, lang="en-us")
@@ -27,7 +12,10 @@ def audio(text):
 
 if __name__ == '__main__':
     online = '--web' in sys.argv
-    if not online:
+    if online:
+        import runpy
+        search = runpy.run_path("web_reader.py")["research"]
+    else:
         from kokoro_onnx import Kokoro
         import onnxruntime as ort
         opts = ort.SessionOptions()

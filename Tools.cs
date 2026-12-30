@@ -28,7 +28,7 @@ sealed class Worker : IDisposable {
             string line=Regex.Replace(codec.Serialize(input),@"[^\x00-\x7f]",m=>"\\u"+((int)m.Value[0]).ToString("x4"));
             worker.StandardInput.WriteLine(line);
             var read=worker.StandardOutput.ReadLineAsync();
-            if(await Task.WhenAny(read,Task.Delay(web?15000:45000,token))!=read){
+            if(await Task.WhenAny(read,Task.Delay(web?35000:45000,token))!=read){
                 Dispose();token.ThrowIfCancellationRequested();throw new Exception("Worker timed out.");
             }
             var raw=await read;
@@ -46,6 +46,7 @@ sealed class Worker : IDisposable {
 partial class Voice {
     readonly Worker voice=new Worker(false), search=new Worker(true);
     readonly CheckBox web=new CheckBox{Checked=true};
+    bool hasPages;
     static string DockerArgs(string text){
         string q=text.ToLowerInvariant().Trim().TrimEnd('.','?','!');
         if(!q.Contains("docker"))return null; q=Regex.Replace(q,@"^(?:could you |can you |would you )?(?:please )?","");
@@ -56,7 +57,7 @@ partial class Voice {
         return m.Success?m.Groups[1].Value+" "+m.Groups[2].Value:null;
     }
     async Task<string> Tool(string question,CancellationToken token){
-        var args=DockerArgs(question);
+        var args=Regex.IsMatch(question,@"https?://",RegexOptions.IgnoreCase)?null:DockerArgs(question);
         if(args!=null){
             var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Docker\Docker\resources\bin\docker.exe");
             if(!File.Exists(path))return "Docker Desktop is not installed yet.";
@@ -78,12 +79,16 @@ partial class Voice {
             Process.Start(Path.Combine(Environment.SystemDirectory,name=="calculator"?"calc.exe":"notepad.exe"));
             return "Launched "+name;
         }
-        bool explicitSearch=Regex.IsMatch(question,@"\b(search|google|browse|look up|check online|web search)\b",RegexOptions.IgnoreCase);
-        if(Regex.IsMatch(question,@"\b(offline|do not search|don.t search|without searching)\b",RegexOptions.IgnoreCase))return null;
-        if(!explicitSearch&&!Regex.IsMatch(question,@"\b(latest|today.s news|weather|current price|stock price|news today|live score|who is currently)\b",RegexOptions.IgnoreCase))return null;
+        if(Regex.IsMatch(question,@"\b(offline|do not search|don.t search|without searching|no web)\b",RegexOptions.IgnoreCase))return null;
+        bool direct=Regex.IsMatch(question,@"https?://",RegexOptions.IgnoreCase);
+        bool follow=hasPages && !direct && Regex.IsMatch(question,
+            @"\b(tell me more|go deeper|dig deeper|expand on|more detail|that (story|page|source|report|article|link)|those (stories|sources|articles)|(?:first|second|third|fourth) (?:source|link|article|story|page)|(?:source|link|article|story|page) (?:number )?(?:one|two|three|four|[1-4])|what else (did|does)|according to (it|them)|read (it|that|the article|the links|the pages|the web pages)|what (does|did) (it|the article) say|compare (them|the sources|the articles)|summari[sz]e (it|that|them))\b",RegexOptions.IgnoreCase);
+        if(!direct&&!follow&&!Regex.IsMatch(question,@"\b(search|google|browse|research|investigate|look up|check online|web search|find online|check the web|check the internet|read the news|read about|what.s happening|headlines|news|top stories|current events|latest|weather|current price|stock price|live score|who is currently|fact.check|find sources)\b",RegexOptions.IgnoreCase))return null;
         if(!web.Checked)return "Web search is disabled.";
-        status.Text="Searching the web...";
-        string query=Regex.Replace(question,@"^(?:please )?(?:search (?:the )?(?:web|internet)(?: for)?|google|look up|web search)\s+","",RegexOptions.IgnoreCase);
-        return await search.Run(query,token);
+        status.Text=follow?"Reading saved pages...":direct?"Reading web pages...":"Searching and reading sources...";
+        string query=Regex.Replace(question,@"^(?:(?:can|could|would) you )?(?:please )?(?:search (?:the )?(?:web|internet)(?: for)?|google|look up|web search|research|investigate)\s+","",RegexOptions.IgnoreCase);
+        string research=await search.Run((follow?"FOLLOW\n":"NEW\n")+query,token);
+        if(!follow)hasPages=research.StartsWith("Pages read");
+        return research;
     }
 }
