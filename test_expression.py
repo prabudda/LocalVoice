@@ -59,6 +59,14 @@ from expression import MOODS
 assert MOODS[performance['tones'][15]]=='delighted'
 assert MOODS[performance['tones'][120]]=='concerned'
 assert np.max(abs(performance['gaze']))<=1
+assert np.max(abs(performance['v_gaze']))<=1
+# Context-appropriate head motion: disagreement shakes (yaw swing), agreement nods (pitch dip).
+neg_perf={}
+_,neg_beats,_=plan(pcm,'No, I disagree with that plan because it will not work.',rng=random.Random(7),performance=neg_perf)
+assert np.max(abs(neg_beats[:,1]))>4.5, np.max(abs(neg_beats[:,1]))
+pos_perf={}
+_,pos_beats,_=plan(pcm,'Yes, exactly right, that is a great point and I agree.',rng=random.Random(7),performance=pos_perf)
+assert np.max(pos_beats[:,0])>3.5, np.max(pos_beats[:,0])
 panel=Discussion('Test',['A','A'],'en','off',voice=False)
 panel.record(0,'What changed?')
 with patch.object(panel,'generate',return_value='The train leaves earlier.') as generate:

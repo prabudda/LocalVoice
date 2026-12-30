@@ -43,7 +43,10 @@ def model(name,device=True):
     opt.add_session_config_entry('session.intra_op.allow_spinning','0')
     providers=['CPUExecutionProvider']
     if device:
-        providers.insert(0,('CUDAExecutionProvider',dict(cudnn_conv_algo_search='HEURISTIC',prefer_nhwc='1' if name=='camera16' else '0')))
+        cuda_opts=dict(cudnn_conv_algo_search='HEURISTIC',prefer_nhwc='1' if name=='camera16' else '0')
+        if name=='camera16':
+            cuda_opts['enable_cuda_graph']='1'
+        providers.insert(0,('CUDAExecutionProvider',cuda_opts))
     net=ort.InferenceSession(str(DATA/(name+'.onnx')),opt,providers=providers)
     if device and net.get_providers()[0]!='CUDAExecutionProvider':
         raise RuntimeError('Could not start CUDA for '+name)
@@ -231,15 +234,17 @@ class Actor:
                 delta[lips]=(exp[lips]-self.face.exp[0,lips])*(.18+.74*speech)
                 t=idx/25
                 ease=min(1.,t*7,max(0.,(len(pcm)/16000-t)*6))
-                head=np.clip((angles-baseline[1])*.78,-6,6)
+                head=np.clip((angles-baseline[1])*.78,-6.5,6.5)
                 # The blinks use the learned eyelid retargeting model.
                 head+=beats[idx]*STYLE[tile][2]
-                express(delta,head,tile,targets[idx],self.face.fit,performance['gaze'][idx])
+                express(delta,head,tile,targets[idx],self.face.fit,
+                        performance['gaze'][idx],performance.get('v_gaze',np.zeros(1))[idx] if 'v_gaze' in performance else 0.)
                 if self.avtr is not None:
                     sample=self.avtr.read(self.epoch,idx)
                     if sample is not None:
                         from avtr_link import apply_motion
                         apply_motion(delta,head,sample)
+                head=np.clip(head,[-8.5,-13.5,-7.5],[8.5,13.5,7.5])
                 blink=blinks[idx]
                 yield idx,delta*ease,head*ease,blink*ease
 
@@ -271,17 +276,22 @@ def serve():
     output.write(b'MESH\n' if actor.face.profiles else b'READY\n')
     output.flush()
     import listener_frames as listen
-    idle=listen.poses()
-    cached=listen.cache(ROOT,DATA)
+    skip_idle='--skip-idle' in sys.argv
+    idle=iter(()) if skip_idle else listen.poses()
+    cached=None if skip_idle else listen.cache(ROOT,DATA)
+    out_fps=75
+    if '--fps' in sys.argv:
+        try:out_fps=max(50,min(120,int(sys.argv[sys.argv.index('--fps')+1])))
+        except (ValueError,IndexError):pass
     def send(epoch,index,frame):
         raw=frame.tobytes()
-        tone=int(actor.tones[index//2]) if epoch else 0
+        tone=int(actor.tones[min(len(actor.tones)-1,int(index*25/out_fps))]) if epoch else 0
         output.write(struct.pack('<IIIB',epoch,index,len(raw),tone))
         output.write(raw)
         output.flush()
     from motion_frames import Smooth
-    smooth=Smooth()
-    pending=queue.Queue(maxsize=2)
+    smooth=Smooth(out_fps)
+    pending=queue.Queue(maxsize=4)
     def present():
         while True:
             args=pending.get()
@@ -290,6 +300,7 @@ def serve():
                 if args[0]():smooth.emit(send,*args)
             finally:pending.task_done()
     threading.Thread(target=present,daemon=True).start()
+    render_time=.040
     while True:
         if jobs.empty():
             pending.join()
@@ -305,15 +316,23 @@ def serve():
         active=lambda epoch=epoch:latest[0]==epoch
         if not active():continue
         pending.join()  # Finish the prior timeline before switching its delivery cues.
+        last_key_time=-1.
         for index,exp,angles,blink in actor.animate(tile,pcm,active,delivery):
-            due=start+index/25
-            # Get the first visible motion on screen during playback pre-roll.
-            lead=min(.135,.005+index*.010) if index<13 else .135
+            t_frame=index/25
+            due=start+t_frame
+            # Pace GPU keyframes smoothly to match real hardware speed so we never stutter or drop bursts.
+            min_step=max(.04,render_time*1.08)
+            if last_key_time>=0 and (t_frame-last_key_time)<min_step-.002:
+                continue
+            lead=min(.085,.005+index*.008) if index<10 else .085
             if due<time.monotonic()+lead:continue
-            wait=due-time.monotonic()-.21
+            wait=due-time.monotonic()-.28
             if wait>0:time.sleep(wait)
             if not active():break
+            t0=time.perf_counter()
             frame=actor.face.frame(exp,angles,blink)
+            render_time=render_time*.8+(time.perf_counter()-t0)*.2
+            last_key_time=t_frame
             pending.put((active,epoch,start,index,frame))
 
 

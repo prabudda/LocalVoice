@@ -4,7 +4,7 @@ import sys
 sys.path.append(str(Path(__file__).resolve().parent))
 from listener import Listeners
 from panel_profiles import Panel,MOD
-from listener_frames import STRIDE,index,poses,cache
+from listener_frames import STRIDE,index,strip_slot,poses,cache
 
 panel=Panel((6,2,0,1,3,4,5,7,8,9,10))
 contexts=[[('','We should expand protected bicycle lanes.')],[],[('','We need traffic lights.')]]
@@ -46,5 +46,9 @@ if '--cache' in sys.argv:
         for blink in (0,4):
             a,b=(frames[index(tile,g,4,blink)] for g in (0,1))
             assert (a!=b).any()
+        left,right=frames[strip_slot(tile,'yaw',1.0)],frames[strip_slot(tile,'yaw',-1.0)]
+        center=frames[strip_slot(tile,'yaw',0.0)]
+        neutral=frames[index(tile,0,0,0)]
+        assert (left!=right).any() and (center==neutral).all()
 print('Personal reactions, recovery, shuffled names, context, Sinhala, blinks and new sessions passed.')
 

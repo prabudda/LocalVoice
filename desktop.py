@@ -681,8 +681,20 @@ class Window(QWidget):
                 for row,seat in enumerate(guests):self.camera_grid.addWidget(self.cards[seat],row,1)
                 self.camera_grid.activate()
             self.stage.ensureWidgetVisible(self.cards[current],0,0)
+        # Orient podcast listeners naturally toward the active speaker's screen position.
+        speaker_x=None
+        if current is not None and current in getattr(self,'visible_seats',[]):
+            speaker_x=self.cards[current].geometry().center().x()
         for i,label in enumerate(self.labels):
-            if i!=current:self.speakers[i].track=None
+            if i!=current:
+                self.speakers[i].track=None
+                if speaker_x is not None and i in getattr(self,'visible_seats',[]):
+                    dx=speaker_x-self.cards[i].geometry().center().x()
+                    self.speakers[i].set_look_target(-1 if dx<-25 else 1 if dx>25 else (1 if i%2 else -1))
+                else:
+                    self.speakers[i].set_look_target(0)
+            else:
+                self.speakers[i].set_look_target(0)
             color=self.panel.people[i].accent if i==current else '#afc0cc'
             self.speakers[i].active=current==i
             label.setText(('●  ' if current==i else '')+self.panel.names[i])
@@ -734,6 +746,9 @@ class Window(QWidget):
             if self.discussion.cancelled.is_set():return
             state=listeners.state[seat]
             self.speakers[seat].feeling=state.hear(signal,attention)
+            if seat!=side:
+                if signal>=.18:self.speakers[seat].trigger_gesture('nod')
+                elif signal<=-.18:self.speakers[seat].trigger_gesture('shake')
         for fraction,seat,signal,attention in cues:
             delay=min(duration-.04,fraction*duration+.14+(self.panel.order[seat]%5)*.055)
             QTimer.singleShot(max(0,round(1000*(start+delay-time.monotonic()))),
@@ -832,6 +847,9 @@ class Window(QWidget):
             f'font-size:9pt;font-weight:600;padding:4px 11px;border-radius:11px;background:{bg};color:{fg}'
         )
         self.face.listening_live=self.active and not self.busy
+        self.face.thinking_live=(state=='thinking')
+        if state=='thinking' and self.face.gesture is None:
+            self.face.trigger_gesture('think')
 
     def change_avatar(self,index):
         if index<0:return
@@ -1061,7 +1079,9 @@ class Window(QWidget):
         speaker=self.avatar.currentIndex()
         if speaker==len(PEOPLE):speaker=0  # Original portrait used Maya's voice.
         use_cue=pcm is not None and self.cues.isChecked()
-        if use_cue:self.face.nod_start=time.monotonic()
+        if use_cue:
+            self.face.nod_start=time.monotonic()
+            self.face.trigger_gesture('nod',duration=1.0)
         def job(emit,stop):
             cue=None
             q=text
@@ -1162,8 +1182,12 @@ class Window(QWidget):
 
 
 if __name__=='__main__':
-    import ctypes
+    import atexit, ctypes
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('LocalVoice.Windows')
+    try:
+        ctypes.windll.winmm.timeBeginPeriod(1)
+        atexit.register(ctypes.windll.winmm.timeEndPeriod,1)
+    except OSError:pass
     app=QApplication(sys.argv)
     app.setApplicationName('LocalVoice')
     window=Window()
