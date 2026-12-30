@@ -18,7 +18,7 @@ details a{color:#89e2cc;word-break:break-word}
 <section>
 <label>Language · භාෂාව<select id="lang"><option value="si">සිංහල · Sinhala</option><option value="en">English</option></select></label>
 <label>Local model<select id="model"></select></label>
-<button id="preview">▶ Test voice</button>
+<label><input id="cues" type="checkbox" checked> Voice cues</label><button id="preview">▶ Test voice</button>
 </section>
 <div id="stage"><!--portrait--><div id="feed" aria-live="polite"><div id="empty"><h2 id="hello">ආයුබෝවන්!</h2><small id="hint">අපි සිංහලෙන් කතා කරමු.</small></div></div></div>
 <div class="row"><progress id="level" max="1" value="0"></progress><div id="state" role="status">Connecting to Ollama…</div><label title="Auto searches when asked or for current information. Always sends every question online. Off keeps all questions local.">Web <select id="web"><option value="auto">Auto</option><option value="always">Always</option><option value="off">Off</option></select></label></div>
@@ -59,12 +59,18 @@ function show(role,content){
  $('feed').scrollTop=$('feed').scrollHeight;historyLog.push({role,content})
 }
 async function audioReady(){ctx??=new AudioContext();await ctx.resume()}
-async function say(text,signal){
+let lastCue=-Infinity;
+async function say(text,signal,beforePlay){
  state('Preparing speech…');
  const wav=await api('voice',{text},signal);
+ if(beforePlay)await beforePlay();
+ await playWav(wav,signal,false)
+}
+async function playWav(wav,signal,cue){
+ if(!wav||signal.aborted)return;
  const data=await ctx.decodeAudioData(Uint8Array.from(atob(wav),c=>c.charCodeAt(0)).buffer);
  if(signal.aborted)return;
- state('Speaking…');source=ctx.createBufferSource();source.buffer=data;source.connect(ctx.destination);
+ if(!cue)state('Speaking…');source=ctx.createBufferSource();source.buffer=data;const gain=ctx.createGain();gain.gain.value=cue ? .68 : 1;source.connect(gain);gain.connect(ctx.destination);
  const playing=source,at=ctx.currentTime+.05;
  playback={buffer:data,at};
  await new Promise(done=>{playing.onended=done;playing.start(at)});
@@ -85,9 +91,9 @@ async function turn(text,pcm,preview=false){
   if(!result.answer)throw Error('Empty reply. Try another model.');
   show('assistant',result.answer);
   if(result.sources){const d=document.createElement('details'),s=document.createElement('summary');s.textContent='Sources';d.append(s,document.createTextNode(result.sources));$('feed').append(d)}
-  await say(result.answer,signal)
+  await say(result.answer,signal,async()=>{clearTimeout(timer);await cue})
  }catch(e){if(id===epoch){end();state(e.message)}}
- finally{if(id===epoch){busy=false;update();state(active?'Listening · Speak, then pause':'Ready · Microphone off')}}
+ finally{clearTimeout(timer);await cue;if(id===epoch){busy=false;update();state(active?'Listening · Speak, then pause':'Ready · Microphone off')}}
 }
 function interrupt(){playback=null;epoch++;controller?.abort();source?.stop();source=null;busy=false;update();state(active?'Listening · Speak, then pause':'Microphone off')}
 function end(){active=false;stream?.getTracks().forEach(t=>t.stop());node?.disconnect();mic?.disconnect();interrupt();$('level').value=0}

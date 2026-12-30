@@ -1,5 +1,5 @@
 """Native Windows client. No web view or embedded browser."""
-import base64, io, math, os, pathlib, queue, sys, threading, time, wave
+import base64, io, math, os, pathlib, queue, random, sys, threading, time, wave
 ROOT=pathlib.Path(__file__).resolve().parent
 sys.path.append(str(ROOT))
 os.chdir(ROOT)
@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt,QTimer,QObject,Signal,QRectF,QSettings,QSize
 from PySide6.QtGui import QPainter,QPainterPath,QIcon,QColor,QPen,QPixmap,QTextCursor,QFont,QTextCharFormat
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QTextBrowser,QComboBox,QLineEdit,
-    QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame)
+    QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame,QCheckBox)
 import conversation as core
 
 
@@ -74,6 +74,21 @@ class Events(QObject):
     change=Signal(int,str,object)
 
 
+def playback(audio,emit,stop,cue=False):
+    with wave.open(io.BytesIO(audio)) as f:
+        rate=f.getframerate();samples=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
+    if stop.is_set():return
+    if cue:samples*=.68
+    samples=np.pad(samples,(rate//10 if cue else rate//6,0))
+    poses=shapes(samples,rate)
+    with sd.OutputStream(samplerate=rate,channels=1,dtype='float32',latency='low') as out:
+        if not cue:emit('status','Speaking…')
+        emit('play',(poses,time.monotonic()+out.latency))
+        for i in range(0,len(samples),960):
+            if stop.is_set():out.abort();return
+            out.write(samples[i:i+960])
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -123,6 +138,11 @@ class Window(QWidget):
         status=row();self.level=QProgressBar();self.level.setFixedSize(86,8);self.level.setTextVisible(False)
         status.addWidget(self.level);self.status=QLabel('Connecting to Ollama…');self.status.setObjectName('status')
         self.status.setWordWrap(True);status.addWidget(self.status,1)
+        self.cues=QCheckBox('Voice cues')
+        self.cues.setToolTip('Play a short acknowledgment on slower voice turns')
+        self.cues.setChecked(self.settings.value('cues',True,type=bool))
+        self.cues.toggled.connect(lambda v:self.settings.setValue('cues',v))
+        status.addWidget(self.cues)
         self.test=button(status,'Test voice',self.preview)
         entry=row();self.text=QLineEdit();self.text.setMaxLength(3000);self.text.setPlaceholderText('Type a message…')
         self.text.returnPressed.connect(self.send);entry.addWidget(self.text,1)
@@ -133,9 +153,9 @@ class Window(QWidget):
         self.tick=QTimer(self);self.tick.timeout.connect(self.poll);self.tick.start(35)
         self.buffers=[];self.loud=self.quiet=0
         self.reset()
-        for stamp,q,a,*_ in core.memory.records()[1][-6:]:
-            self.append('You',q)
-            self.append('LocalVoice',a)
+        self.last_cue=-100
+        self.last_clip=None
+        self.note_timer=QTimer(self);self.note_timer.timeout.connect(self.refresh_notes);self.note_timer.start(1500)
         self.busy=True;self.controls()
         self.run(lambda emit,stop:emit('models',core.installed()))
         self.icon=QPixmap(144,152);self.icon.fill(Qt.transparent)
@@ -156,10 +176,14 @@ class Window(QWidget):
         self.interrupt.setEnabled(self.busy)
         self.talk.setEnabled(self.active or idle)
         self.talk.setText('End voice' if self.active else 'Start voice')
-        self.mem.setText('Memory  ·  '+str(core.memory.count()))
+        self.refresh_notes()
+
+    def refresh_notes(self):
+        self.mem.setText('Memory  ·  '+str(core.memory.count())+('  !' if core.note_error else ''))
+        self.mem.setToolTip(core.note_error or 'Number of summary notes. Earlier exchanges are listed separately.')
 
     def reset(self):
-        self.log.clear()
+        self.recent=[];self.log.clear()
         self.log.setPlaceholderText('ආයුබෝවන්!   /   Hello!   ·   Start voice or type below.')
 
     def append(self,label,text):
@@ -180,13 +204,17 @@ class Window(QWidget):
 
     def memory_dialog(self):
         dialog=QDialog(self);dialog.resize(680,540);dialog.setWindowTitle('LocalVoice  ·  Memory')
-        box=QVBoxLayout(dialog);box.addWidget(QLabel('Saved on this PC  ·  Newest first'))
+        box=QVBoxLayout(dialog);box.addWidget(QLabel('Key points saved on this PC   ·   Newest first'))
         view=QTextBrowser();box.addWidget(view)
-        view.setPlainText('\n\n'.join(f'{stamp}    You\n{q}\n\nLocalVoice\n{a}' for stamp,q,a,*_ in reversed(core.memory.records()[1])) or 'No saved exchanges yet.')
+        notes=[f'{stamp}    {topic}\n{fact}' for stamp,topic,fact in reversed(core.memory.notes())]
+        old=[f'{stamp}    You\n{q}\n\nLocalVoice\n{a}' for stamp,q,a,*_ in reversed(core.memory.records()[1])]
+        body='\n\n'.join(notes) or 'No new key points yet.'
+        if old:body+='\n\n— Earlier exchanges kept in full —\n\n'+'\n\n'.join(old)
+        view.setPlainText(body)
         dialog.exec()
 
     def erase(self):
-        if QMessageBox.question(self,'Clear memory','Erase all saved conversations on this Windows account and clear this chat? This cannot be undone.',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+        if QMessageBox.question(self,'Clear memory','Erase all notes AND earlier full exchanges on this Windows account and clear this chat? This cannot be undone.',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
             core.memory.clear();self.reset();self.controls();self.status.setText('Memory cleared')
 
     def run(self,fn):
@@ -209,6 +237,8 @@ class Window(QWidget):
         if event=='error':
             self.status.setText(value[:190]);self.close_mic()
         if event in ('You','LocalVoice','Sources'):
+            if event!='Sources':
+                self.recent=(self.recent+[dict(role='user' if event=='You' else 'assistant',content=value)])[-6:]
             self.append(event,value)
             self.controls()
         if event=='done':
@@ -226,7 +256,27 @@ class Window(QWidget):
     def turn(self,text='',pcm=None,sample=False):
         self.busy=True;self.controls();self.level.setValue(0)
         lang=self.language();model=self.model.currentText();web=self.web.currentText().lower()
+        history=self.recent[:]
+        use_cue=pcm is not None and self.cues.isChecked() and time.monotonic()-self.last_cue>12
         def job(emit,stop):
+            ready=threading.Event()
+            def acknowledge():
+                if ready.wait(.65) or stop.is_set():return
+                clips=sorted((ROOT/'speech').glob('cue-'+lang+'-*.wav'))
+                if not clips:return
+                clip=random.choice([p for p in clips if p!=self.last_clip] or clips)
+                self.last_clip=clip;self.last_cue=time.monotonic()
+                try:playback(clip.read_bytes(),emit,stop,True)
+                except Exception:pass
+            cue=threading.Thread(target=acknowledge,daemon=True) if use_cue else None
+            if cue:cue.start()
+            try:
+                audio=respond(emit,stop)
+            finally:
+                ready.set()
+                if cue:cue.join()
+            if audio and not stop.is_set():playback(audio,emit,stop)
+        def respond(emit,stop):
             q=text
             if sample:
                 answer='ආයුබෝවන්! අපි සිංහලෙන් කතා කරමු.' if lang=='si' else 'Hi there! How are you doing today?'
@@ -237,23 +287,12 @@ class Window(QWidget):
                     if not q or q.startswith(('[','(')) or stop.is_set():return
                 emit('You',q)
                 emit('status','Reading web pages…' if core.wants_web(q,web) else 'Thinking locally…')
-                data=core.call(dict(action='chat',text=q,lang=lang,model=model,web=web))
+                data=core.call(dict(action='chat',text=q,lang=lang,model=model,web=web,history=history))
                 answer=data['answer'];emit('LocalVoice',answer)
                 if data['sources']:emit('Sources',data['sources'])
             if stop.is_set():return
             emit('status','Preparing speech…')
-            audio=base64.b64decode(core.call(dict(action='voice',lang=lang,text=answer)))
-            with wave.open(io.BytesIO(audio)) as f:
-                rate=f.getframerate();samples=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
-            if stop.is_set():return
-            samples=np.pad(samples,(rate//6,0))
-            poses=shapes(samples,rate)
-            with sd.OutputStream(samplerate=rate,channels=1,dtype='float32',latency='low') as out:
-                emit('status','Speaking…')
-                emit('play',(poses,time.monotonic()+out.latency))
-                for i in range(0,len(samples),960):
-                    if stop.is_set():out.abort();return
-                    out.write(samples[i:i+960])
+            return base64.b64decode(core.call(dict(action='voice',lang=lang,text=answer)))
         self.run(job)
 
     def cancel(self):

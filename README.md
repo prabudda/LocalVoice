@@ -10,13 +10,17 @@ Language, model and Web preferences persist using Windows user settings. The def
 
 ## Persistent memory
 
-The Windows client and newly launched browser client share a memory database under %LOCALAPPDATA%\LocalVoice\memory.sqlite3. Completed exchanges are saved automatically with no age limit. Message text is protected with Windows DPAPI for the current Windows account. Other programs running as that user may be able to read it. Recordings, raw retrieved pages and source lists are not saved by this feature. The database is outside the repository.
+The Windows and browser clients share %LOCALAPPDATA%\LocalVoice\memory.sqlite3. New conversations are not archived. In the background the selected local model extracts up to three short English notes from each user message. It prioritizes durable facts, preferences, projects and decisions. It can miss or misinterpret details. Saying "Remember that I prefer short answers" makes a preference explicit. Matching topics are updated. If extraction fails, no raw conversation is substituted. The Windows memory button shows an exclamation mark if an update fails.
 
-- **Memory** shows the saved exchanges, newest first. Windows restores the latest six exchanges on startup.
-- **New chat** clears the screen and retains memory.
-- **Clear memory** asks for confirmation before deleting all stored exchanges in both languages. This also resets the current chat. Previously opened windows may still display old text until closed. It does not erase third-party logs, backups or settings.
+- **Memory** counts summary notes. Open it to see them and earlier full exchanges preserved separately.
+- **New chat** clears the current chat while keeping memory.
+- **Clear memory** asks before erasing all notes and earlier exchanges. Other windows can still show old text until closed.
 
-Recent messages and older relevant exchanges are selected for the local model. Recall uses keyword matching, recency and preference cues. It is selective and may miss paraphrases or details in long conversations. Memory begins when the updated client is first used. Earlier unsaved sessions cannot be imported automatically.
+The latest six messages in the current session stay available as local context alongside saved memories selected by keyword and recency. The transcript is visible until cleared or closed. Stored text is protected using Windows DPAPI for this account. Programs running as you may be able to read it. The memory feature does not save recordings, web pages or source lists.
+
+## Voice cues
+
+A short acknowledgment can play if a voice turn takes longer than 650 milliseconds. Processing continues while the cue plays. A 12-second cooldown prevents repetition. Typed prompts and voice previews skip cues. Uncheck **Voice cues** to disable them. The Windows setting persists.
 
 ## Web access
 
@@ -31,6 +35,7 @@ Install Ollama and download a chat model first. From the project directory in Po
 .\neural.ps1
 .\speech\python\python.exe install_si.py
 .\speech\python\python.exe -m pip install --only-binary=:all: PySide6-Essentials==6.12.1 sounddevice==0.5.6
+.\speech\python\python.exe prepare_cues.py
 .\shortcut.ps1
 ```
 
