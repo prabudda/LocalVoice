@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Net.Http;
-using System.Speech.Recognition;
+
 using System.Speech.Synthesis;
 using System.Text;
 using System.Threading;
@@ -25,7 +25,10 @@ class Voice : Form {
     readonly TextBox input=new TextBox();
     readonly SpeechSynthesizer speaker=new SpeechSynthesizer();
     readonly List<object> history=new List<object>();
-    SpeechRecognitionEngine ear;
+        Capture capture;
+    int session;
+    readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer{Interval=50};
+    readonly ProgressBar meter=new ProgressBar();
     CancellationTokenSource turn;
     bool active;
 
@@ -38,16 +41,6 @@ class Voice : Form {
             return;
         }
         Application.Run(new Voice());
-    }
-    static SpeechRecognitionEngine Recognizer(){
-        var engines=SpeechRecognitionEngine.InstalledRecognizers();
-        foreach(var engine in engines) if(engine.Culture.TwoLetterISOLanguageName=="en"){
-            var r=new SpeechRecognitionEngine(engine);
-            r.LoadGrammar(new DictationGrammar());
-            r.EndSilenceTimeoutAmbiguous=TimeSpan.FromMilliseconds(1100);
-            return r;
-        }
-        throw new Exception("Install English speech recognition in Windows language settings.");
     }
     static async Task<List<string>> Installed(){
         var list=new List<string>();
@@ -85,18 +78,18 @@ class Voice : Form {
     }
     static async Task Test(string chosen){
         string heard;
-        using(var r=Recognizer())
+        
         using(var s=new SpeechSynthesizer())
         using(var wav=new MemoryStream()){
             s.SetOutputToWaveStream(wav);
             s.Speak("What is the weather like today");
             s.SetOutputToNull();
             wav.Position=0;
-            r.SetInputToWaveStream(wav);
-            var result=r.Recognize();
-            heard=result==null?"no recognition":result.Text;
+            heard=global::Capture.Transcribe(wav.ToArray());
+            
+            if(!heard.ToLower().Contains("weather"))throw new Exception("Unexpected transcription: "+heard);
         }
-        File.WriteAllText("check.log","Windows speech: "+heard);
+        File.WriteAllText("check.log","Whisper: "+heard);
         var names=await Installed();
         File.AppendAllText("check.log"," Models: "+string.Join(", ",names));
         if(!names.Contains(chosen)) throw new Exception("Default missing");
@@ -129,7 +122,7 @@ class Voice : Form {
         models.SelectedIndexChanged+=delegate {history.Clear(); log.Clear();};
         Place(status,"Connecting to Ollama...",27,77,665,48,tl|tr);
         status.ForeColor=mint;
-        Place(log,"",26,130,668,333,tl|br);
+        Place(meter,"",27,114,665,8,tl|tr); poll.Tick+=Poll; Place(log,"",26,130,668,333,tl|br);
         log.ReadOnly=true; log.BorderStyle=BorderStyle.None; log.DetectUrls=false;
         log.BackColor=Color.FromArgb(23,34,48); log.ForeColor=Color.WhiteSmoke;
         log.Font=new Font("Segoe UI",12);
@@ -157,7 +150,7 @@ class Voice : Form {
             var names=await Installed();
             models.Items.AddRange(names.ToArray());
             models.SelectedIndex=names.Contains("qwen3.5:9b") ? names.IndexOf("qwen3.5:9b") : Math.Max(0,names.IndexOf(Preferred));
-            Ready("On device   /   Start voice or type a message");
+            Ready("On device   /   Start voice or type a message"); if(Array.IndexOf(Environment.GetCommandLineArgs(),"--listen")>=0){active=true;Listen();}
         }catch(Exception e){status.Text="Check Ollama and retry. "+e.Message;mic.Text="Retry";mic.Enabled=true;}
     }
     void Ready(string label){
@@ -168,7 +161,7 @@ class Voice : Form {
         send.Enabled=input.Enabled=turn==null;
     }
     void Silence(){
-        var old=ear; ear=null;
+        session++;poll.Stop();meter.Value=0;var old=capture;capture=null;
         if(old!=null){old.Dispose();}
     }
     void Cancel(){
@@ -179,18 +172,28 @@ class Voice : Form {
     }
     void Listen(){
         try{
-            var r=ear=Recognizer();
-            r.SetInputToDefaultAudioDevice();
-            r.RecognizeCompleted+=(sender,e)=>{if(IsDisposed || !IsHandleCreated)return; BeginInvoke(new Action(delegate{
-                if(ear!=r)return;
-                Silence();
-                if(e.Error!=null){active=false;Ready(e.Error.Message);return;}
-                if(e.Result==null||e.Result.Confidence<0.25){Listen();if(active)status.Text="Listening   /   Please say that again";return;}
-                Ask(e.Result.Text);
-            }));};
-            r.RecognizeAsync(RecognizeMode.Single);
+            capture=new Capture();
+            poll.Start();
             Ready("Listening   /   Speak, then pause");
-        }catch(Exception e){active=false;Silence();Ready("Check Windows microphone permissions. "+e.Message);}
+        }catch(Exception e){active=false;Silence();Ready(e.Message);}
+    }
+    async void Poll(object sender,EventArgs args){
+        if(capture==null)return;
+        int id=session;
+        try{
+            var clip=capture.Poll();
+            meter.Value=Math.Min(100,capture.Level/10);
+            if(capture.Speaking)status.Text="Hearing speech   /   Pause to send";
+            if(clip==null)return;
+            Silence();id=session;
+            Ready("Transcribing on this computer...");
+            string words=await Task.Run(()=>global::Capture.Decode(clip));
+            if(session!=id||!active)return;
+            if(words.Length==0||words.StartsWith("[")||words.StartsWith("(")){
+                Listen();if(active)status.Text="Listening   /   No clear words detected";return;
+            }
+            Ask(words);
+        }catch(Exception e){if(session==id){active=false;Silence();Ready(e.Message);}}
     }
     void Write(string text,Color color){
         log.SelectionStart=log.TextLength;log.SelectionLength=0;
@@ -231,7 +234,3 @@ class Voice : Form {
         }finally{current.Dispose();}
     }
 }
-
-
-
-
