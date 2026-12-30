@@ -1,23 +1,38 @@
 # LocalVoice
 
-A Windows voice client for local Ollama models. It uses Whisper.cpp English transcription and Windows speech synthesis, with no Python, API keys or hosted speech service.
+Windows voice chat with local Whisper.cpp transcription, Ollama inference and a persistent Kokoro neural voice (af_heart). The microphone closes during replies and reopens after playback. Click **Interrupt** to cut in.
 
-## Run
+## Install
 
-1. Start Ollama with a downloaded chat model. The client expects 127.0.0.1 on port 11434.
-2. Run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` once to download and verify whisper.cpp and the English base model. Double-click build.cmd, then open VoiceChat.exe. Building uses the Windows .NET Framework 4.8 compiler and System.Speech.
-3. Pick a model. Select **Start voice**, speak one sentence and pause. Listen for the answer. The microphone reopens automatically after playback. **Interrupt** cancels the answer and returns to listening. **End voice** stops the session.
-4. **New chat** clears the visible conversation and context. Changing models also clears both. Typed messages receive spoken replies even if the microphone is off.
+1. Start Ollama with a downloaded model. The app expects 127.0.0.1 on port 11434 and prefers qwen3.5:9b.
+2. In PowerShell from the project directory, run the following once.
 
-Use English. The green bar shows microphone level. Pause for one second to send. Speech is capped at 30 seconds per turn. If input fails, check the default recording device, desktop microphone permissions and headset mute status. Dictation accuracy depends on the room, accent and microphone level. Use headphones to reduce echo. The app takes turns and cannot detect spoken interruptions during playback.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+powershell -ExecutionPolicy Bypass -File .\neural.ps1
+.\build.cmd
+```
 
-## Privacy and limits
+These download Whisper, embedded Python, speech and search dependencies, and Kokoro assets under speech/. Building uses the Windows .NET Framework 4.8 compiler. Close the app before rebuilding.
 
-Only the loopback Ollama API is used. HTTP proxies and redirects are disabled. The picker excludes cloud labels and remote metadata. Use a trusted local Ollama installation and downloaded models. You can disconnect the network after setup. The app keeps the transcript in memory, sends up to six prior exchanges and never saves recordings. Ollama and Windows manage their own diagnostics. There is no desktop automation or tool execution.
+3. Open VoiceChat.exe. Choose **Start voice**, speak English and pause for about half a second. The green bar shows microphone level. Check the Windows default input and headset mute if it stays flat. Each turn is capped at 30 seconds. Typed prompts also get spoken answers.
+4. **End voice** stops the session. **New chat** clears the transcript and context. Changing model also clears both.
 
-Replies stream into the window and speech is queued at sentence boundaries. The context window is 4096 tokens and replies are capped at 384 tokens. Large models may take minutes to start. Try qwen3.5:9b for lower latency.
+## Tools and privacy
 
-## Smoke tests
+**Web** starts checked on each launch. Uncheck it to keep questions offline. Explicit search phrases and some timely topics such as weather or latest news send the current question (possibly with the search prefix stripped) to search providers via DDGS. Audio and previous turns stay on the computer. Search results are snippets and links, not full page verification. Check the displayed sources. The app does not send commands based on web results or model output.
 
-From PowerShell run `Start-Process .\VoiceChat.exe -ArgumentList '--test-small' -Wait` then read check.log. This synthesizes a question in memory, transcribes it, enumerates models and asks qwen3.5:9b for a greeting. Use --test for qwen4-35b-agent:latest. No live microphone input is needed.
+Try these English requests:
 
+- “Search the web for local AI news.”
+- “Open Calculator.” or “Open Notepad.”
+- “List Docker containers.” or “Show Docker images.”
+- “Docker restart demo.” or “Stop Docker container demo.”
+
+Docker requires the standard system installation of Docker Desktop and the desktop-linux context. Start, stop and restart require confirmation of the exact command. For punctuation in a container name use typed input. Commands are matched against a fixed list. Arbitrary shell commands, file editing and container creation are unavailable.
+
+The transcript is held in memory. Up to six prior exchanges go to local Ollama. Audio travels through memory and private pipes. Ollama and Windows manage their own diagnostics. Ollama preloads the selected model for 20 minutes. Replies stream to the screen and Kokoro starts synthesizing at phrase boundaries.
+
+## Smoke test
+
+Run `Start-Process .\VoiceChat.exe -ArgumentList '--test-small' -Wait` and read check.log. This tests synthetic speech, transcription, Docker argument filtering, a public search for Ollama local models, and a local Qwen greeting. It requires internet for the sample search and no live microphone. Use --test for qwen4-35b-agent:latest.

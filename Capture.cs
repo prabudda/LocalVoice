@@ -52,7 +52,7 @@ sealed class Capture : IDisposable {
             if(Level>140){loud++;quiet=0;}else quiet++;
             if(!Speaking && quiet>4)loud=0;
             if(!Speaking && audio.Count>16000)audio.RemoveRange(0,audio.Count-16000);
-            if((Speaking && quiet>=19)||audio.Count>=960000)return audio.ToArray();
+            if((Speaking && quiet>=11)||audio.Count>=960000)return audio.ToArray();
         }
         return null;
     }
@@ -73,7 +73,7 @@ sealed class Capture : IDisposable {
     }
     public static string Transcribe(byte[] wav){
         var dir=AppDomain.CurrentDomain.BaseDirectory;
-        var info=new ProcessStartInfo(Path.Combine(dir,@"speech\Release\whisper-cli.exe"),"-m speech/base.en.bin -nt -np -otxt -of - -l en -t 4 -f -"){
+        var info=new ProcessStartInfo(Path.Combine(dir,@"speech\Release\whisper-cli.exe"),"-m speech/base.en.bin -bs 1 -bo 1 -nt -np -otxt -of - -l en -t 4 -f -"){
             WorkingDirectory=dir,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         using(var proc=Process.Start(info)){
             var output=proc.StandardOutput.ReadToEndAsync();var errors=proc.StandardError.ReadToEndAsync();
@@ -84,5 +84,6 @@ sealed class Capture : IDisposable {
         }
     }
 }
+
 
 
