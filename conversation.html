@@ -59,17 +59,17 @@ function show(role,content){
  $('feed').scrollTop=$('feed').scrollHeight;historyLog.push({role,content})
 }
 async function audioReady(){ctx??=new AudioContext();await ctx.resume()}
-let lastCue=-Infinity;
+let lastCue=-Infinity,lastClip='';
 async function say(text,signal,beforePlay){
  state('Preparing speech…');
  const wav=await api('voice',{text},signal);
  if(beforePlay)await beforePlay();
  await playWav(wav,signal,false)
 }
-async function playWav(wav,signal,cue){
+async function playWav(wav,signal,cue,allowed=()=>true){
  if(!wav||signal.aborted)return;
  const data=await ctx.decodeAudioData(Uint8Array.from(atob(wav),c=>c.charCodeAt(0)).buffer);
- if(signal.aborted)return;
+ if(signal.aborted||!allowed())return;
  if(!cue)state('Speaking…');source=ctx.createBufferSource();source.buffer=data;const gain=ctx.createGain();gain.gain.value=cue ? .68 : 1;source.connect(gain);gain.connect(ctx.destination);
  const playing=source,at=ctx.currentTime+.05;
  playback={buffer:data,at};
@@ -80,20 +80,34 @@ function b64(pcm){const bytes=new Uint8Array(pcm.buffer);let s='';for(let i=0;i<
 async function turn(text,pcm,preview=false){
  if(busy)return;
  let id=++epoch;controller=new AbortController();let signal=controller.signal;
+ let timer,cue=Promise.resolve(),answered=false;
  busy=true;update();$('level').value=0;
  try{
   await audioReady();
   if(preview){await say(si()?'ආයුබෝවන්! අපි සිංහලෙන් කතා කරමු.':'Hello! How are you doing today?',signal);return}
   if(pcm){state('Transcribing locally…');text=await api('listen',{pcm:b64(pcm)},signal);if(!text||/^[\[(]/.test(text))return}
   const history=historyLog.slice(-8);show('user',text);
-  const web=$('web').checked;state(web?'Reading web pages…':'Thinking locally…');
+  const web=$('web').value;
+  state(web==='always'?'Reading web pages…':web==='auto'?'Thinking · Auto web':'Thinking locally…');
+  if(pcm && $('cues').checked && performance.now()-lastCue>=18000){
+   const allowed=()=>!answered&&!signal.aborted&&epoch===id;
+   api('cue',{text,web,previous:lastClip},signal).then(pick=>{
+    if(!pick||!allowed())return;
+    timer=setTimeout(()=>{
+     if(!allowed())return;
+     lastCue=performance.now();lastClip=pick.name;
+     cue=playWav(pick.audio,signal,true,allowed).catch(()=>{});
+    },pick.delay*1000)
+   }).catch(()=>{});
+  }
   const result=await api('chat',{text,history,web,model:$('model').value},signal);
+  answered=true;clearTimeout(timer);
   if(!result.answer)throw Error('Empty reply. Try another model.');
   show('assistant',result.answer);
   if(result.sources){const d=document.createElement('details'),s=document.createElement('summary');s.textContent='Sources';d.append(s,document.createTextNode(result.sources));$('feed').append(d)}
   await say(result.answer,signal,async()=>{clearTimeout(timer);await cue})
  }catch(e){if(id===epoch){end();state(e.message)}}
- finally{clearTimeout(timer);await cue;if(id===epoch){busy=false;update();state(active?'Listening · Speak, then pause':'Ready · Microphone off')}}
+ finally{answered=true;clearTimeout(timer);await cue;if(id===epoch){busy=false;update();state(active?'Listening · Speak, then pause':'Ready · Microphone off')}}
 }
 function interrupt(){playback=null;epoch++;controller?.abort();source?.stop();source=null;busy=false;update();state(active?'Listening · Speak, then pause':'Microphone off')}
 function end(){active=false;stream?.getTracks().forEach(t=>t.stop());node?.disconnect();mic?.disconnect();interrupt();$('level').value=0}

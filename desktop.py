@@ -1,5 +1,5 @@
 """Native Windows client. No web view or embedded browser."""
-import base64, io, math, os, pathlib, queue, random, sys, threading, time, wave
+import base64, io, math, os, pathlib, queue, sys, threading, time, wave
 ROOT=pathlib.Path(__file__).resolve().parent
 sys.path.append(str(ROOT))
 os.chdir(ROOT)
@@ -11,6 +11,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QTextBrowser,QComboBox,QLineEdit,
     QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame,QCheckBox)
 import conversation as core
+import cues
 
 
 class Face(QWidget):
@@ -24,6 +25,7 @@ class Face(QWidget):
         self.blink=QSvgRenderer(blink.encode())
         self.pose=np.zeros(3)
         self.track=None
+        self.nod_start=-10
         self.timer=QTimer(self);self.timer.timeout.connect(self.update);self.timer.start(33)
 
     def paintEvent(self,event):
@@ -39,7 +41,11 @@ class Face(QWidget):
         opening,rounded,teeth=self.pose
         scale=min(self.width()/360,self.height()/390)
         p.translate(self.width()/2,self.height()/2+math.sin(now*1.6)*2+opening*2)
+        # A single quiet dip acknowledges the end of a turn during ASR.
+        phase=(now-self.nod_start)/.56
+        nod=math.sin(math.pi*phase)**2 if 0<phase<1 else 0
         p.scale(scale,scale);p.translate(-180,-190)
+        p.translate(180,315);p.rotate(-1.6*nod);p.scale(1,1-.044*nod);p.translate(-180,-315)
         (self.blink if now%4.7<.13 else self.open).render(p,QRectF(0,0,360,380))
         p.translate(180,255)
         w=25+opening*5-rounded*13+teeth*3
@@ -92,7 +98,7 @@ def playback(audio,emit,stop,cue=False):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('LocalVoice')
+        self.setWindowTitle('LocalVoice  ·  Adaptive voice')
         self.resize(1020,700);self.setMinimumSize(820,540)
         self.setStyleSheet("""
         QWidget{background:#0d1821;color:#eaf4f5;font:11pt 'Segoe UI';}
@@ -139,7 +145,7 @@ class Window(QWidget):
         status.addWidget(self.level);self.status=QLabel('Connecting to Ollama…');self.status.setObjectName('status')
         self.status.setWordWrap(True);status.addWidget(self.status,1)
         self.cues=QCheckBox('Voice cues')
-        self.cues.setToolTip('Play a short acknowledgment on slower voice turns')
+        self.cues.setToolTip('Acknowledge slower searches, comparisons, planning and analysis. Skip casual questions.')
         self.cues.setChecked(self.settings.value('cues',True,type=bool))
         self.cues.toggled.connect(lambda v:self.settings.setValue('cues',v))
         status.addWidget(self.cues)
@@ -257,26 +263,10 @@ class Window(QWidget):
         self.busy=True;self.controls();self.level.setValue(0)
         lang=self.language();model=self.model.currentText();web=self.web.currentText().lower()
         history=self.recent[:]
-        use_cue=pcm is not None and self.cues.isChecked() and time.monotonic()-self.last_cue>12
+        use_cue=pcm is not None and self.cues.isChecked()
+        if use_cue:self.face.nod_start=time.monotonic()
         def job(emit,stop):
-            ready=threading.Event()
-            def acknowledge():
-                if ready.wait(.65) or stop.is_set():return
-                clips=sorted((ROOT/'speech').glob('cue-'+lang+'-*.wav'))
-                if not clips:return
-                clip=random.choice([p for p in clips if p!=self.last_clip] or clips)
-                self.last_clip=clip;self.last_cue=time.monotonic()
-                try:playback(clip.read_bytes(),emit,stop,True)
-                except Exception:pass
-            cue=threading.Thread(target=acknowledge,daemon=True) if use_cue else None
-            if cue:cue.start()
-            try:
-                audio=respond(emit,stop)
-            finally:
-                ready.set()
-                if cue:cue.join()
-            if audio and not stop.is_set():playback(audio,emit,stop)
-        def respond(emit,stop):
+            cue=None
             q=text
             if sample:
                 answer='ආයුබෝවන්! අපි සිංහලෙන් කතා කරමු.' if lang=='si' else 'Hi there! How are you doing today?'
@@ -286,13 +276,37 @@ class Window(QWidget):
                     q=core.call(dict(action='listen',pcm=base64.b64encode(pcm).decode(),lang=lang)).strip()
                     if not q or q.startswith(('[','(')) or stop.is_set():return
                 emit('You',q)
-                emit('status','Reading web pages…' if core.wants_web(q,web) else 'Thinking locally…')
-                data=core.call(dict(action='chat',text=q,lang=lang,model=model,web=web,history=history))
+                online=core.wants_web(q,web)
+                emit('status','Reading web pages…' if online else 'Thinking locally…')
+                ready=threading.Event()
+                if use_cue and time.monotonic()-self.last_cue>=cues.COOLDOWN:
+                    pick=cues.choose(q,lang,online,self.last_clip)
+                    if pick:
+                        delay,clip=pick
+                        def acknowledge():
+                            if ready.wait(delay) or stop.is_set():return
+                            try:
+                                audio=clip.read_bytes()
+                                if ready.is_set() or stop.is_set():return
+                                self.last_clip=clip.name
+                                self.last_cue=time.monotonic()
+                                playback(audio,emit,stop,True)
+                            except (OSError,sd.PortAudioError,wave.Error):
+                                pass
+                        cue=threading.Thread(target=acknowledge,daemon=True)
+                        cue.start()
+                try:
+                    data=core.call(dict(action='chat',text=q,lang=lang,model=model,web=web,history=history))
+                finally:
+                    ready.set()
+                if stop.is_set():return
                 answer=data['answer'];emit('LocalVoice',answer)
                 if data['sources']:emit('Sources',data['sources'])
             if stop.is_set():return
             emit('status','Preparing speech…')
-            return base64.b64decode(core.call(dict(action='voice',lang=lang,text=answer)))
+            audio=base64.b64decode(core.call(dict(action='voice',lang=lang,text=answer)))
+            if cue:cue.join()
+            if audio and not stop.is_set():playback(audio,emit,stop)
         self.run(job)
 
     def cancel(self):

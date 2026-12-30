@@ -20,7 +20,9 @@ The latest six messages in the current session stay available as local context a
 
 ## Voice cues
 
-A short acknowledgment can play if a voice turn takes longer than 650 milliseconds. Processing continues while the cue plays. A 12-second cooldown prevents repetition. Typed prompts and voice previews skip cues. Uncheck **Voice cues** to disable them. The Windows setting persists.
+The Windows face gives a small nod during transcription. Voice cues use the transcript to recognize searches, comparisons, planning and detailed analysis. Greetings, simple questions and unrecognized requests get no spoken filler. A cue plays only if the answer is still pending 0.85 to 1.4 seconds after transcription, with an 18-second cooldown between cues. The local rules do not call another model. A cue may finish while the reply is being synthesized. Typed messages and previews skip cues.
+
+Turn off **Voice cues** to disable them. The Windows setting persists. Run prepare_cues.py after installing or updating the voices to generate the current clips. Missing clips are skipped. Run test_cues.py to test selection and timing with simulated voice turns.
 
 ## Web access
 

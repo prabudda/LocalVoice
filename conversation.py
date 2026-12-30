@@ -91,9 +91,12 @@ def call(d):
     if action=='models': return installed()
     if action=='ping': return True
     if action=='cue':
-        import random
-        clips=list((ROOT/'speech').glob('cue-'+lang+'-*.wav'))
-        return base64.b64encode(random.choice(clips).read_bytes()).decode() if clips else ''
+        from cues import choose
+        text=d.get('text','')[:3000]
+        pick=choose(text,lang,wants_web(text,d.get('web','auto')),d.get('previous',''))
+        if not pick:return None
+        delay,clip=pick
+        return dict(delay=delay,name=clip.name,audio=base64.b64encode(clip.read_bytes()).decode())
     if action=='voice': return worker(lang,d['text'][:1800])
     if action=='listen':
         pcm=base64.b64decode(d['pcm'],validate=True)
