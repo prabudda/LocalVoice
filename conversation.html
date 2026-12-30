@@ -1,0 +1,107 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalVoice · Conversation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b141b;color:#eef6f5;font:16px/1.6 "Segoe UI","Nirmala UI",sans-serif}main{margin:auto;width:min(940px,95%);height:100dvh;display:flex;flex-direction:column;padding:24px 8px;gap:16px}header,section,form,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:24px;letter-spacing:-1px;margin:0}em{color:#73e6c1;font-style:normal}small,label{color:#b3c5ca;font-size:14px}select,button,input{background:#192934;border:1px solid #304450;border-radius:12px;color:inherit;font:inherit;padding:10px 15px;min-width:0}button,select{cursor:pointer}button:hover,select:hover{border-color:#79d9bd}button:disabled{opacity:.5;cursor:default}select{display:block;width:100%;margin-top:4px}section label{flex:1;min-width:170px}section{align-items:end}#feed{flex:1;min-height:120px;border:1px solid #263a44;border-radius:22px;background:radial-gradient(ellipse at 50% 25%,#183339,#101e28 70%);overflow:auto;padding:26px;overflow-wrap:anywhere}#empty{min-height:100%;display:grid;place-content:center;justify-items:center;text-align:center}h2{font-weight:500;font-size:clamp(23px,4vw,37px);margin:16px 0 0}#wave{display:flex;height:78px;align-items:center;gap:6px}i{background:#7ee1c2;border-radius:9px;width:6px;transition:transform .1s}article{max-width:83%;padding:12px 18px;border-radius:18px;margin-bottom:16px;background:#21353f;white-space:pre-wrap}article.me{margin-left:auto;background:#205148}article small{display:block;color:#91e4cb;font-weight:600;margin-bottom:4px}details{font-size:14px;color:#a4bdc5;white-space:pre-wrap;margin:12px 0}summary{cursor:pointer}input[type=text]{flex:1;min-width:80px}input[type=checkbox]{accent-color:#75dfbd}footer{justify-content:center}#talk{min-width:190px;background:#83e7c6;color:#0c2520;font-weight:650}#state{flex:1;color:#9de2d0;overflow-wrap:anywhere}#level{width:75px;accent-color:#83e7c6}#state,.row{font-size:14px}@media(max-height:670px),(max-width:570px){main{gap:8px;padding:8px}select,input,button{padding:6px 9px}#wave{display:none}#feed{padding:12px}#talk{min-width:110px}section label{min-width:120px}h2{margin:0}}
+</style>
+<main>
+<header><h1><em>◖))</em> LocalVoice</h1><button id="clear">New chat</button></header>
+<section>
+<label>Language · භාෂාව<select id="lang"><option value="si">සිංහල · Sinhala</option><option value="en">English</option></select></label>
+<label>Local model<select id="model"></select></label>
+<button id="preview">▶ Test voice</button>
+</section>
+<div id="feed" aria-live="polite"><div id="empty"><div id="wave"></div><h2 id="hello">ආයුබෝවන්!</h2><small id="hint">අපි සිංහලෙන් කතා කරමු.</small></div></div>
+<div class="row"><progress id="level" max="1" value="0"></progress><div id="state" role="status">Connecting to Ollama…</div><label title="Send the question to search providers and read public pages"><input id="web" type="checkbox"> Search web</label></div>
+<form><input aria-label="Message" type="text" id="text" placeholder="Type a message…" maxlength="3000" autocomplete="off"><button id="send">Send</button></form>
+<footer><button id="talk">Start voice</button><button id="stop" disabled>Interrupt</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), state=s=>$('state').textContent=s;
+let historyLog=[],busy=false,active=false,ctx,stream,mic,node,source,controller,epoch=0;
+const si=()=>$('lang').value==='si';
+for(let h of [13,22,35,55,32,50,73,48,29,42,23,16,9]){let i=document.createElement('i');i.style.height=h+'px';$('wave').append(i)}
+async function api(action,data={},signal){
+ const r=await fetch('/api',{method:'POST',headers:{'X-Voice':'__KEY__','Content-Type':'application/json'},body:JSON.stringify({action,lang:$('lang').value,...data}),signal});
+ if(!r.ok)throw Error('Local service unavailable');
+ const d=await r.json();if(d.error)throw Error(d.error);return d.value
+}
+function update(){
+ for(let id of ['model','lang','preview','clear'])$(id).disabled=busy||active;
+ $('talk').disabled=!active&&busy;$('talk').textContent=active?'End voice':'Start voice';
+ $('send').disabled=$('text').disabled=busy||active;$('stop').disabled=!busy;
+}
+function language(){
+ $('hello').textContent=si()?'ආයුබෝවන්!':'Hello!';
+ $('hint').textContent=si()?'අපි සිංහලෙන් කතා කරමු.':'Start voice or type a message.';
+ let name=si()?'gemma4:12b':'qwen3.5:9b';
+ if([...$('model').options].some(o=>o.value===name))$('model').value=name;
+ state('Ready · Microphone off')
+}
+$('lang').onchange=language;
+$('clear').onclick=()=>{historyLog=[];$('feed').querySelectorAll('article,details').forEach(e=>e.remove());$('empty').hidden=false;$('empty').style.display='grid'};
+function show(role,content){
+ $('empty').style.display='none';const a=document.createElement('article'),s=document.createElement('small');
+ if(role==='user')a.className='me';s.textContent=role==='user'?'You':'LocalVoice';a.append(s,document.createTextNode(content));$('feed').append(a);
+ $('feed').scrollTop=$('feed').scrollHeight;historyLog.push({role,content})
+}
+async function audioReady(){ctx??=new AudioContext();await ctx.resume()}
+async function say(text,signal){
+ state('Preparing speech…');
+ const wav=await api('voice',{text},signal);
+ const data=await ctx.decodeAudioData(Uint8Array.from(atob(wav),c=>c.charCodeAt(0)).buffer);
+ if(signal.aborted)return;
+ state('Speaking…');source=ctx.createBufferSource();source.buffer=data;source.connect(ctx.destination);
+ await new Promise(done=>{source.onended=done;source.start()});source=null
+}
+function b64(pcm){const bytes=new Uint8Array(pcm.buffer);let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)}
+async function turn(text,pcm,preview=false){
+ if(busy)return;
+ let id=++epoch;controller=new AbortController();let signal=controller.signal;
+ busy=true;update();$('level').value=0;
+ try{
+  await audioReady();
+  if(preview){await say(si()?'ආයුබෝවන්! අපි සිංහලෙන් කතා කරමු.':'Hello! How are you doing today?',signal);return}
+  if(pcm){state('Transcribing locally…');text=await api('listen',{pcm:b64(pcm)},signal);if(!text||/^[\[(]/.test(text))return}
+  const history=historyLog.slice(-8);show('user',text);
+  const web=$('web').checked;state(web?'Reading web pages…':'Thinking locally…');
+  const result=await api('chat',{text,history,web,model:$('model').value},signal);
+  if(!result.answer)throw Error('Empty reply. Try another model.');
+  show('assistant',result.answer);
+  if(result.sources){const d=document.createElement('details'),s=document.createElement('summary');s.textContent='Sources';d.append(s,document.createTextNode(result.sources));$('feed').append(d)}
+  await say(result.answer,signal)
+ }catch(e){if(id===epoch){end();state(e.message)}}
+ finally{if(id===epoch){busy=false;update();state(active?'Listening · Speak, then pause':'Ready · Microphone off')}}
+}
+function interrupt(){epoch++;controller?.abort();source?.stop();source=null;busy=false;update();state(active?'Listening · Speak, then pause':'Microphone off')}
+function end(){active=false;stream?.getTracks().forEach(t=>t.stop());node?.disconnect();mic?.disconnect();interrupt();$('level').value=0}
+$('stop').onclick=interrupt;
+$('preview').onclick=()=>turn('',null,true);
+document.querySelector('form').onsubmit=e=>{e.preventDefault();let s=$('text').value.trim();if(s&&!active&&!busy){$('text').value='';turn(s)}};
+$('talk').onclick=async()=>{
+ if(active){end();return}
+ active=true;update();state('Connecting microphone…');const id=++epoch;
+ try{
+  await audioReady();
+  const device=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  if(id!==epoch){device.getTracks().forEach(t=>t.stop());return}
+  stream=device;mic=ctx.createMediaStreamSource(stream);node=ctx.createScriptProcessor(2048,1,1);
+  let frames=[],loud=0,quiet=0,duration=0;
+  node.onaudioprocess=e=>{
+   if(!active||busy)return;
+   const a=e.inputBuffer.getChannelData(0),dt=a.length/ctx.sampleRate;
+   let rms=Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length);$('level').value=Math.min(1,rms*15);
+   frames.push(a.slice());duration+=dt;
+   if(rms>.009){loud+=dt;quiet=0}else quiet+=dt;
+   if(loud<.12){if(quiet>.2)loud=0;if(duration>.7){frames.shift();duration-=dt}return}
+   if(quiet<.8&&duration<29.9)return;
+   const pcm=new Int16Array(Math.floor(duration*16000));
+   for(let i=0;i<pcm.length;i++){let j=Math.floor(i*ctx.sampleRate/16000);pcm[i]=Math.max(-32768,Math.min(32767,frames[j>>11][j%2048]*32767))}
+   frames=[];loud=quiet=duration=0;turn('',pcm)
+  };
+  mic.connect(node);node.connect(ctx.destination);state('Listening · Speak, then pause')
+ }catch(e){end();state(e.message)}
+};
+window.addEventListener('pagehide',end);
+api('models').then(names=>{for(let name of names)$('model').add(new Option(name,name));language();update()}).catch(e=>state(e.message));
+setInterval(()=>api('ping').catch(()=>state('Reopen LocalVoice to reconnect')),60000)
+</script></html>

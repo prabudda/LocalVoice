@@ -14,9 +14,10 @@ sealed class Worker : IDisposable {
     readonly JavaScriptSerializer codec=new JavaScriptSerializer{MaxJsonLength=16000000};
     readonly bool web;
     Process worker;
-    public Worker(bool search){web=search;if(!search)Start();}
+    readonly bool sinhala;
+    public Worker(bool search,bool si=false){web=search;sinhala=si;if(!search&&!si)Start();}
     void Start(){
-        worker=Process.Start(new ProcessStartInfo(@"speech\python\python.exe","-X utf8 worker.py"+(web?" --web":"")){
+        worker=Process.Start(new ProcessStartInfo(@"speech\python\python.exe",sinhala?"-X utf8 sinhala.py":"-X utf8 worker.py"+(web?" --web":"")){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,
             StandardOutputEncoding=Encoding.UTF8});
     }
@@ -26,9 +27,9 @@ sealed class Worker : IDisposable {
             if(worker==null||worker.HasExited)Start();
             // ASCII transport also works on Windows with a legacy console code page.
             string line=Regex.Replace(codec.Serialize(input),@"[^\x00-\x7f]",m=>"\\u"+((int)m.Value[0]).ToString("x4"));
-            worker.StandardInput.WriteLine(line);
+            await worker.StandardInput.WriteLineAsync(line);
             var read=worker.StandardOutput.ReadLineAsync();
-            if(await Task.WhenAny(read,Task.Delay(web?35000:45000,token))!=read){
+            if(await Task.WhenAny(read,Task.Delay(web?35000:sinhala?90000:45000,token))!=read){
                 Dispose();token.ThrowIfCancellationRequested();throw new Exception("Worker timed out.");
             }
             var raw=await read;
@@ -44,7 +45,9 @@ sealed class Worker : IDisposable {
 }
 
 partial class Voice {
-    readonly Worker voice=new Worker(false), search=new Worker(true);
+    readonly Worker voice=new Worker(false), search=new Worker(true), siVoice=new Worker(false,true);
+    bool Sinhala { get {return language.SelectedIndex==1;} }
+    Worker Speaker { get {return Sinhala?siVoice:voice;} }
     readonly CheckBox web=new CheckBox{Checked=true};
     bool hasPages;
     static string DockerArgs(string text){
@@ -83,7 +86,7 @@ partial class Voice {
         bool direct=Regex.IsMatch(question,@"https?://",RegexOptions.IgnoreCase);
         bool follow=hasPages && !direct && Regex.IsMatch(question,
             @"\b(tell me more|go deeper|dig deeper|expand on|more detail|that (story|page|source|report|article|link)|those (stories|sources|articles)|(?:first|second|third|fourth) (?:source|link|article|story|page)|(?:source|link|article|story|page) (?:number )?(?:one|two|three|four|[1-4])|what else (did|does)|according to (it|them)|read (it|that|the article|the links|the pages|the web pages)|what (does|did) (it|the article) say|compare (them|the sources|the articles)|summari[sz]e (it|that|them))\b",RegexOptions.IgnoreCase);
-        if(!direct&&!follow&&!Regex.IsMatch(question,@"\b(search|google|browse|research|investigate|look up|check online|web search|find online|check the web|check the internet|read the news|read about|what.s happening|headlines|news|top stories|current events|latest|weather|current price|stock price|live score|who is currently|fact.check|find sources)\b",RegexOptions.IgnoreCase))return null;
+        if(!direct&&!follow&&!(Sinhala && Regex.IsMatch(question,"පුවත්|ප්‍රවෘත්ති|ප්රවෘත්ති|කාලගුණ|අන්තර්ජාල|සොයන්න|සොයලා|හොයලා|පර්යේෂණ"))&&!Regex.IsMatch(question,@"\b(search|google|browse|research|investigate|look up|check online|web search|find online|check the web|check the internet|read the news|read about|what.s happening|headlines|news|top stories|current events|latest|weather|current price|stock price|live score|who is currently|fact.check|find sources)\b",RegexOptions.IgnoreCase))return null;
         if(!web.Checked)return "Web search is disabled.";
         status.Text=follow?"Reading saved pages...":direct?"Reading web pages...":"Searching and reading sources...";
         string query=Regex.Replace(question,@"^(?:(?:can|could|would) you )?(?:please )?(?:search (?:the )?(?:web|internet)(?: for)?|google|look up|web search|research|investigate)\s+","",RegexOptions.IgnoreCase);
