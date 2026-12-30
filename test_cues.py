@@ -32,7 +32,7 @@ def test_desktop():
                 time.sleep(.01)
         wait()
         events=[]
-        def mock(data):
+        def mock(data,**kwargs):
             if data['action']=='listen':
                 time.sleep(.8)
                 events.append('heard')
@@ -40,14 +40,16 @@ def test_desktop():
             if data['action']=='chat':
                 time.sleep(delay)
                 return {'answer':'Test','sources':''}
-            if data['action']=='voice':return 'YQ=='
+
         d.core.call=mock
-        def play(audio,emit,stop,cue=False):
+        d.core.worker=lambda lang,data:None if data is None else "UklGRg=="
+        def play(audio,emit,stop,cue=False,delivery=None):
             events.append('cue' if cue else 'reply')
             if cue:
                 assert audio.startswith(b'RIFF')
                 time.sleep(.2)
         d.playback=play
+        d.voice_chat.trim_padding=lambda audio:audio
         text='Hello, how are you?';delay=1.2
         w.turn(pcm=b'x');wait()
         assert events==['heard','reply'],events

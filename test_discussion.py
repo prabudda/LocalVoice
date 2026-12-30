@@ -1,5 +1,5 @@
 """Exercise the native mode with a mock audio device and real local generation."""
-import sys, pathlib, time, threading
+import sys, pathlib, time, threading, tempfile
 
 sys.path.append(str(pathlib.Path(__file__).resolve().parent))
 import desktop as d
@@ -7,6 +7,7 @@ import desktop as d
 # context indefinitely and that no turn is generated after Stop.
 class Simulated(d.discussion.Discussion):
     def check_models(self):pass
+    def structured(self,*args):return {'summary':'Mock summary'}
     def generate(self,side,retry):
         messages=self.messages(side,retry)
         assert messages[-1]['role']=='user' and len(messages)<=11
@@ -26,8 +27,12 @@ try:
     fake.run(event,FastStop(),lambda *args:None)
 finally:d.core.worker=old_worker
 assert seen==[0,1]*50 and len(fake.history)==10
+tmp=tempfile.TemporaryDirectory()
+d.core.memory=d.core.Memory(pathlib.Path(tmp.name)/'sim.sqlite3')
 app=d.QApplication([])
 w=d.Window()
+w.export_folder=pathlib.Path(tmp.name)/'exports'
+w.text_only.blockSignals(True);w.text_only.setChecked(False)
 w.setAttribute(d.Qt.WA_DontShowOnScreen)
 w.show()
 def until(condition,timeout=150):
@@ -71,11 +76,13 @@ if '--web' in sys.argv:
     print('Linked sources verified')
 assert [n[0] for n in lines[:2]]==[0,1]
 w.halt.click()
+until(lambda:not w.busy)
 assert not w.busy and not w.halt.isEnabled() and not w.recent
 assert all(f.track is None for f in w.speakers)
 w.begin.click()
 time.sleep(.06)
 w.halt.click()
+until(lambda:not w.busy)
 w.mode.setCurrentIndex(0)
 
 for _ in range(40):
@@ -84,4 +91,5 @@ for _ in range(40):
 assert not w.busy and w.talk.isEnabled() and len(lines)==2
 print('Passed',w.duo_status.text())
 w.close()
+tmp.cleanup()
 print('closed',flush=True)

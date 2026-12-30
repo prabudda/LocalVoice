@@ -63,3 +63,22 @@ def choose(text,lang,online,previous=''):
     if not clips:return None
     clip=next((p for p in clips if p.name!=previous),clips[0])
     return DELAYS[kind],clip
+
+def avatar_clip(clip,speaker,render):
+    """Reuse a matching local voice for a cue, including the original voice."""
+    if speaker==0:return clip.read_bytes()
+    import tempfile
+    target=clip.with_name(f'voice-{speaker}-{clip.name}')
+    if target.is_file():return target.read_bytes()
+    _,lang,kind,index=clip.stem.split('-')
+    audio=render(PHRASES[kind][lang][int(index)])
+    try:
+        tmp_path=None
+        with tempfile.NamedTemporaryFile(dir=clip.parent,delete=False) as f:
+            tmp_path=Path(f.name)
+            f.write(audio)
+        tmp_path.replace(target)
+    except OSError:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    return audio

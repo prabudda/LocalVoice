@@ -10,6 +10,9 @@ import wave
 import numpy as np
 import onnxruntime as ort
 
+sys.path.append(str(Path(__file__).resolve().parent))
+from panel_profiles import PEOPLE
+
 ROOT = Path('speech/si')
 opts = ort.SessionOptions()
 opts.intra_op_num_threads = 5
@@ -21,16 +24,16 @@ def load(name):
 
 
 class Speaker:
-    def __init__(self):
+    def __init__(self,male=False):
         from kokoro_onnx.tokenizer import Tokenizer
-        name = 'si_LK-sinhala-medium'
+        name = 'model' if male else 'si_LK-sinhala-medium'
         cfg = json.loads((ROOT / (name+'.onnx.json')).read_text(encoding='utf8'))
         self.ids = cfg['phoneme_id_map']
         self.rate = cfg['audio']['sample_rate']
         self.tokenizer = Tokenizer(vocab=self.ids)
         self.model = load(name)
 
-    def speak(self, text, second=False):
+    def speak(self, text, pitch=1., pace=1.):
         text = re.sub(r'https?://\S+|[`*#]|\[\d+\]', '', text).strip() or 'තිරය බලන්න.'
         phones = self.tokenizer.phonemize(text,lang='si')
         tokens = self.ids['^'][:]
@@ -40,10 +43,10 @@ class Speaker:
         tokens.extend(self.ids['$'])
         inputs = {'input': np.array([tokens],np.int64),
                   'input_lengths':np.array([len(tokens)],np.int64),
-                  'scales':np.array([0.55,1.07 if second else 1.12,0.65],np.float32)}
+                  'scales':np.array([0.55,(1.0 if self.rate==16000 else 1.12)*pitch/pace,0.65],np.float32)}
         samples = self.model.run(None,inputs)[0].reshape(-1)
         # Match LocalVoice's shared 24 kHz mono playback queue.
-        x = np.interp(np.arange(0,len(samples),self.rate*(.91 if second else 1)/24000),np.arange(len(samples)),samples)
+        x = np.interp(np.arange(0,len(samples),self.rate*pitch/24000),np.arange(len(samples)),samples)
         buf = io.BytesIO()
         with wave.open(buf,'wb') as w:
             w.setparams((1,2,24000,0,'NONE',''))
@@ -105,7 +108,8 @@ class Listener:
 
 
 if __name__=='__main__':
-    speaker=listener=None
+    speakers={}
+    listener=None
     for line in sys.stdin:
         try:
             msg=json.loads(line)
@@ -113,8 +117,10 @@ if __name__=='__main__':
                 if listener is None: listener=Listener()
                 result=listener.listen(base64.b64decode(msg[4:])) or '[silence]'
             else:
-                if speaker is None: speaker=Speaker()
-                result=speaker.speak(msg["text"],msg["speaker"]==1) if isinstance(msg,dict) else speaker.speak(msg)
+                data=msg if isinstance(msg,dict) else dict(text=msg)
+                person=PEOPLE[data.get('speaker',0)]
+                if person.male not in speakers:speakers[person.male]=Speaker(person.male)
+                result=speakers[person.male].speak(data['text'],person.pitch,data.get('pace',1.))
             print(json.dumps(result),flush=True)
         except Exception as err:
             print(json.dumps("ERROR "+str(err)),flush=True)
