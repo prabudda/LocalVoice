@@ -1,0 +1,48 @@
+<div id="portrait">
+<svg viewBox="0 0 360 380" role="img" aria-label="Animated conversation partner">
+<defs>
+ <linearGradient id="skin" x2=".32" y2="1"><stop stop-color="#ffcb91"/><stop offset="1" stop-color="#df835a"/></linearGradient>
+ <linearGradient id="hair" x2=".4" y2="1"><stop stop-color="#492d41"/><stop offset=".64" stop-color="#281e34"/><stop offset="1" stop-color="#171628"/></linearGradient>
+ <linearGradient id="shirt" x2="1" y2="1"><stop stop-color="#71e3c8"/><stop offset=".65" stop-color="#209891"/><stop offset="1" stop-color="#125b68"/></linearGradient>
+ <radialGradient id="blush"><stop stop-color="#ef6459" stop-opacity=".63"/><stop offset="1" stop-color="#ed6959" stop-opacity="0"/></radialGradient>
+ <g id="eye">
+  <path d="M-23 1 Q-5 -24 21 0 Q7 21 -17 10Z" fill="#fff5e9"/>
+  <g class="iris"><circle r="13" fill="#683c35"/><circle cy="-2" r="10" fill="#231829"/><circle cx="-4" cy="-6" r="4" fill="white"/><circle cx="5" cy="4" r="1.9" fill="#ffdfac"/></g>
+  <path d="M-27 -5L-22 -3Q-2 -26 22 0Q-1 -16 -21 4Z" fill="#291b2d"/>
+ </g>
+ <g id="cup"><rect x="-18" y="-34" width="35" height="73" rx="17" fill="#102532"/><rect x="-20" y="-27" width="19" height="58" rx="9" fill="url(#shirt)"/><path d="M-15 -13v23" stroke="#b1f6d8" stroke-width="3" stroke-linecap="round"/></g>
+</defs>
+<circle cx="180" cy="192" r="155" fill="#215059" opacity=".68"/>
+<g fill="none" stroke="#86e9ce"><circle id="halo" cx="180" cy="192" r="158" opacity=".35"/><circle cx="180" cy="192" r="172" opacity=".11"/></g>
+<g id="shoulders">
+ <path d="M42 390Q43 326 115 313L151 298H209L245 313Q317 326 318 390" fill="url(#shirt)"/>
+ <path d="M145 267H215V309Q209 344 180 344Q151 344 145 309Z" fill="#cb6c50"/>
+ <path d="M148 286Q182 315 215 282V306Q174 334 148 306Z" fill="#994739" opacity=".6"/>
+ <path d="M142 299Q177 361 218 299L242 310Q184 402 118 310Z" fill="#153d49"/>
+ <path d="M131 309Q181 380 230 309" fill="none" stroke="#8af1d5" stroke-width="4"/>
+ <path d="M87 382L91 350L100 382M267 382L272 350L281 382" fill="#146670"/>
+</g>
+<g id="head">
+ <ellipse cx="218" cy="60" rx="59" ry="48" fill="url(#hair)"/>
+ <path d="M182 48Q199 10 238 24M251 31Q266 42 261 61" fill="none" stroke="#714357" stroke-width="5" stroke-linecap="round"/>
+ <path d="M75 214Q37 78 144 55Q248 22 290 134Q308 199 267 258L100 256Z" fill="url(#hair)"/>
+ <path d="M64 194C48 10 311 5 296 194" fill="none" stroke="#10242f" stroke-width="16"/>
+ <path d="M64 179C58 9 302 13 296 179" fill="none" stroke="#66d7c6" stroke-width="6"/>
+ <use href="#cup" transform="translate(71 205)"/><use href="#cup" transform="translate(289 205) scale(-1 1)"/>
+ <g fill="#e28964"><ellipse cx="93" cy="213" rx="18" ry="25"/><ellipse cx="267" cy="213" rx="18" ry="25"/></g>
+ <g fill="#ffde89"><circle cx="91" cy="238" r="6"/><circle cx="269" cy="238" r="6"/></g>
+ <path id="jaw" fill="url(#skin)" d="M91 176Q91 81 180 85Q269 81 269 176L264 222C260 270 211 300 180 300C149 300 100 270 96 222Z"/>
+ <path d="M86 204Q67 122 117 93Q200 37 260 109Q289 144 271 203Q259 138 215 117Q174 163 101 159Z" fill="#b45843" opacity=".38"/>
+ <path d="M89 208Q60 155 93 108Q126 53 196 76Q260 52 282 136Q291 179 268 205Q266 145 210 110Q173 152 95 151Q102 174 89 208" fill="url(#hair)"/>
+ <path d="M105 125Q135 83 187 91M222 94Q257 99 267 135M117 134Q157 126 172 112" fill="none" stroke="#684052" stroke-width="6" stroke-linecap="round" opacity=".67"/>
+ <g id="brows" fill="#422235"><path d="M109 171Q125 150 156 164Q161 173 151 172Q127 165 109 171"/><path d="M251 171Q235 150 204 164Q199 173 209 172Q233 165 251 171"/></g>
+ <g id="eyes"><use href="#eye" transform="translate(135 197)"/><use href="#eye" transform="translate(225 197) scale(-1 1)"/></g>
+ <ellipse cx="121" cy="226" rx="30" ry="17" fill="url(#blush)"/><ellipse cx="239" cy="226" rx="30" ry="17" fill="url(#blush)"/>
+ <path d="M178 211Q177 220 171 224Q178 232 188 225" stroke="#bd624a" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+ <g id="lips" transform="translate(180 255)">
+  <path id="lower" fill="#bd5950"/><path id="mouth" fill="#481e30" stroke="#783137" stroke-width="2.4" stroke-linejoin="round"/>
+  <clipPath id="oral"><use href="#mouth"/></clipPath>
+  <g clip-path="url(#oral)"><ellipse id="tongue" rx="22" ry="10" fill="#ee7577"/><path id="teeth" fill="#fff9ec"/></g>
+ </g>
+</g>
+</svg></div>

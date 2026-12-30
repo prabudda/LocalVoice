@@ -4,3 +4,6 @@
 speech/
 speech.zip
 vocabulary.txt
+__pycache__/
+*.sqlite3*
+*.lnk

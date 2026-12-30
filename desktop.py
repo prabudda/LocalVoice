@@ -1,0 +1,312 @@
+"""Native Windows client. No web view or embedded browser."""
+import base64, io, math, os, pathlib, queue, sys, threading, time, wave
+ROOT=pathlib.Path(__file__).resolve().parent
+sys.path.append(str(ROOT))
+os.chdir(ROOT)
+import numpy as np
+import sounddevice as sd
+from PySide6.QtCore import Qt,QTimer,QObject,Signal,QRectF,QSettings,QSize
+from PySide6.QtGui import QPainter,QPainterPath,QIcon,QColor,QPen,QPixmap,QTextCursor,QFont,QTextCharFormat
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QTextBrowser,QComboBox,QLineEdit,
+    QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame)
+import conversation as core
+
+
+class Face(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(230,240)
+        svg=(ROOT/'portrait.svg').read_text(encoding='utf-8-sig').split('<svg ',1)[1].split('<g id="lips"')[0]
+        svg='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+svg.replace(' href=', ' xlink:href=')+'</g></svg>'
+        self.open=QSvgRenderer(svg.encode())
+        blink=svg.replace('<g id="eyes">','<g id="eyes" transform="translate(0 187.15) scale(1 .05)">')
+        self.blink=QSvgRenderer(blink.encode())
+        self.pose=np.zeros(3)
+        self.track=None
+        self.timer=QTimer(self);self.timer.timeout.connect(self.update);self.timer.start(33)
+
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        now=time.monotonic()
+        target=np.zeros(3)
+        if self.track:
+            frames,start=self.track
+            index=int((now-start)*50)
+            if 0<=index<len(frames):target=frames[index]
+        self.pose+=.65*(target-self.pose)
+        opening,rounded,teeth=self.pose
+        scale=min(self.width()/360,self.height()/390)
+        p.translate(self.width()/2,self.height()/2+math.sin(now*1.6)*2+opening*2)
+        p.scale(scale,scale);p.translate(-180,-190)
+        (self.blink if now%4.7<.13 else self.open).render(p,QRectF(0,0,360,380))
+        p.translate(180,255)
+        w=25+opening*5-rounded*13+teeth*3
+        h=opening*23+teeth*3
+        lift=4*(1-opening)-rounded*2
+        def shape(extra):
+            path=QPainterPath();path.moveTo(-w,-lift)
+            path.quadTo(0,lift-h*.6,w,-lift);path.quadTo(0,lift+h*1.45+extra,-w,-lift)
+            return path
+        p.fillPath(shape(9),QColor('#bf574f'))
+        mouth=shape(0);p.fillPath(mouth,QColor('#481e30'))
+        p.setPen(QPen(QColor('#793237'),2.2));p.drawPath(mouth)
+        p.setClipPath(mouth);p.setPen(Qt.NoPen)
+        p.setBrush(QColor('#ed7c7b'));p.drawEllipse(QRectF(-20,h*.7-4,40,21))
+        p.setBrush(QColor('#fff9ef'));p.drawEllipse(QRectF(-35,-22,70,24+teeth*4))
+        p.end()
+
+
+def shapes(x,rate):
+    length=rate//50
+    frames=np.pad(x,(0,length-len(x)%length)).reshape(-1,length)
+    energy=np.sqrt((frames**2).mean(axis=1))
+    strength=np.sqrt(np.clip((energy-.004)*13,0,1))
+    bands=abs(np.fft.rfft(frames*np.hanning(length),axis=1))**2
+    low=bands[:,:9].sum(1);mid=bands[:,9:24].sum(1);high=bands[:,24:64].sum(1)
+    hiss=np.clip(bands[:,64:].sum(1)*2/(bands.sum(1)+1e-8),0,1)
+    rounded=np.clip(1.25-2.4*high/(mid+high+1e-8),0,1)
+    return np.column_stack([strength*(.46+.7*mid/(mid+low+1e-8))*(1-.75*hiss),strength*rounded,strength*hiss])
+
+
+class Events(QObject):
+    change=Signal(int,str,object)
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('LocalVoice')
+        self.resize(1020,700);self.setMinimumSize(820,540)
+        self.setStyleSheet("""
+        QWidget{background:#0d1821;color:#eaf4f5;font:11pt 'Segoe UI';}
+        QLineEdit,QComboBox,QPushButton{background:#1c303e;border:1px solid #324957;border-radius:9px;padding:10px 13px}
+        QPushButton:hover{background:#294251} QPushButton:disabled,QComboBox:disabled{color:#748997}
+        #talk{background:#79e1c4;color:#102c2e;font-weight:600}
+        #talk:disabled{background:#3c645f}
+        #title{font-size:21pt;font-weight:700} #status{color:#86e7ca}
+        QFrame#stage,QTextBrowser{background:#142732;border:none;border-radius:16px}
+        QTextBrowser{padding:15px;font-size:12pt}
+        QProgressBar{background:#283e4a;border:none;border-radius:4px}
+        QProgressBar::chunk{background:#79e1c4;border-radius:4px}
+        """)
+        self.settings=QSettings('LocalVoice','Desktop')
+        self.gen=0;self.active=self.busy=False;self.mic=None
+        self.events=Events();self.events.change.connect(self.receive)
+        self.stop_event=threading.Event()
+        self.frames=queue.Queue(40)
+        layout=QVBoxLayout(self);layout.setContentsMargins(24,20,24,22);layout.setSpacing(14)
+        def row():
+            box=QHBoxLayout();box.setSpacing(10);layout.addLayout(box);return box
+        def button(box,name,fn):
+            b=QPushButton(name);b.clicked.connect(fn);box.addWidget(b);return b
+        top=row();title=QLabel('LocalVoice');title.setObjectName('title');top.addWidget(title);top.addStretch()
+        self.mem=button(top,'Memory',self.memory_dialog)
+        self.clear=button(top,'Clear memory',self.erase)
+        self.new=button(top,'New chat',self.reset)
+        options=row()
+        self.lang=QComboBox();self.lang.addItems(['English','සිංහල  ·  Sinhala'])
+        self.lang.setCurrentIndex(int(self.settings.value('language',0)))
+        self.model=QComboBox();self.web=QComboBox();self.web.addItems(['Auto','Always','Off'])
+        self.web.setCurrentText(self.settings.value('web','Auto'))
+        self.web.setToolTip('Auto searches for current topics and explicit requests. Always sends every question online. Off keeps questions local.')
+        for caption,widget,stretch in [('Language',self.lang,3),('Model',self.model,4),('Web',self.web,2)]:
+            options.addWidget(QLabel(caption));options.addWidget(widget,stretch)
+        self.lang.currentIndexChanged.connect(self.choose)
+        self.web.currentTextChanged.connect(lambda s:self.settings.setValue('web',s))
+        self.model.activated.connect(lambda _:self.settings.setValue('model'+self.language(),self.model.currentText()))
+        body=row();layout.setStretchFactor(body,1)
+        stage=QFrame();stage.setObjectName('stage');box=QVBoxLayout(stage)
+        self.face=Face();box.addWidget(self.face);body.addWidget(stage,4)
+        self.log=QTextBrowser();self.log.setOpenExternalLinks(True);body.addWidget(self.log,6)
+        status=row();self.level=QProgressBar();self.level.setFixedSize(86,8);self.level.setTextVisible(False)
+        status.addWidget(self.level);self.status=QLabel('Connecting to Ollama…');self.status.setObjectName('status')
+        self.status.setWordWrap(True);status.addWidget(self.status,1)
+        self.test=button(status,'Test voice',self.preview)
+        entry=row();self.text=QLineEdit();self.text.setMaxLength(3000);self.text.setPlaceholderText('Type a message…')
+        self.text.returnPressed.connect(self.send);entry.addWidget(self.text,1)
+        self.submit=button(entry,'Send',self.send)
+        last=row();last.addStretch()
+        self.talk=button(last,'Start voice',self.toggle);self.talk.setObjectName('talk');self.talk.setMinimumWidth(195)
+        self.interrupt=button(last,'Interrupt',self.cancel);last.addStretch()
+        self.tick=QTimer(self);self.tick.timeout.connect(self.poll);self.tick.start(35)
+        self.buffers=[];self.loud=self.quiet=0
+        self.reset()
+        for stamp,q,a,*_ in core.memory.records()[1][-6:]:
+            self.append('You',q)
+            self.append('LocalVoice',a)
+        self.busy=True;self.controls()
+        self.run(lambda emit,stop:emit('models',core.installed()))
+        self.icon=QPixmap(144,152);self.icon.fill(Qt.transparent)
+        paint=QPainter(self.icon);self.face.open.render(paint);paint.end()
+        self.setWindowIcon(QIcon(self.icon))
+
+    def language(self):return 'si' if self.lang.currentIndex() else 'en'
+
+    def choose(self):
+        self.settings.setValue('language',self.lang.currentIndex())
+        default='gemma4:12b' if self.language()=='si' else 'qwen3.5:9b'
+        self.model.setCurrentText(self.settings.value('model'+self.language(),default))
+
+    def controls(self):
+        idle=not self.active and not self.busy
+        for w in [self.lang,self.model,self.web,self.new,self.clear,self.test,self.text,self.submit]:
+            w.setEnabled(idle)
+        self.interrupt.setEnabled(self.busy)
+        self.talk.setEnabled(self.active or idle)
+        self.talk.setText('End voice' if self.active else 'Start voice')
+        self.mem.setText('Memory  ·  '+str(core.memory.count()))
+
+    def reset(self):
+        self.log.clear()
+        self.log.setPlaceholderText('ආයුබෝවන්!   /   Hello!   ·   Start voice or type below.')
+
+    def append(self,label,text):
+        cursor=self.log.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        fmt=QTextCharFormat()
+        fmt.setForeground(QColor('#8cdec9' if label=='You' else '#9bc9f3'))
+        fmt.setFontWeight(QFont.DemiBold)
+        cursor.insertText(label+'\n',fmt)
+        for line in text.splitlines():
+            fmt=QTextCharFormat()
+            if label=='Sources' and line.startswith(('https://','http://')):
+                fmt.setAnchor(True);fmt.setAnchorHref(line);fmt.setFontUnderline(True)
+                fmt.setForeground(QColor('#90d9c7'))
+            cursor.insertText(line+'\n',fmt)
+        cursor.insertText('\n',QTextCharFormat())
+        self.log.setTextCursor(cursor);self.log.ensureCursorVisible()
+
+    def memory_dialog(self):
+        dialog=QDialog(self);dialog.resize(680,540);dialog.setWindowTitle('LocalVoice  ·  Memory')
+        box=QVBoxLayout(dialog);box.addWidget(QLabel('Saved on this PC  ·  Newest first'))
+        view=QTextBrowser();box.addWidget(view)
+        view.setPlainText('\n\n'.join(f'{stamp}    You\n{q}\n\nLocalVoice\n{a}' for stamp,q,a,*_ in reversed(core.memory.records()[1])) or 'No saved exchanges yet.')
+        dialog.exec()
+
+    def erase(self):
+        if QMessageBox.question(self,'Clear memory','Erase all saved conversations on this Windows account and clear this chat? This cannot be undone.',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+            core.memory.clear();self.reset();self.controls();self.status.setText('Memory cleared')
+
+    def run(self,fn):
+        ident=self.gen;stop=self.stop_event
+        def emit(action,value=None):
+            if not stop.is_set():self.events.change.emit(ident,action,value)
+        def task():
+            try:fn(emit,stop)
+            except Exception as e:emit('error',str(e))
+            finally:emit('done')
+        threading.Thread(target=task,daemon=True).start()
+
+    def receive(self,ident,event,value):
+        if ident!=self.gen:return
+        if event=='models':
+            self.model.addItems(value);self.choose()
+            if not value:self.status.setText('No local models installed.')
+        if event=='status':self.status.setText(value)
+        if event=='play':self.face.track=value
+        if event=='error':
+            self.status.setText(value[:190]);self.close_mic()
+        if event in ('You','LocalVoice','Sources'):
+            self.append(event,value)
+            self.controls()
+        if event=='done':
+            self.busy=False;self.face.track=None;self.controls()
+            if self.active:self.status.setText('Listening   ·   Speak, then pause')
+            elif self.status.text() in ('Speaking…','Connecting to Ollama…','Thinking locally…','Transcribing…'):self.status.setText('Ready   ·   Microphone off')
+
+    def send(self):
+        if self.busy or self.active:return
+        text=self.text.text().strip()
+        if text:self.text.clear();self.turn(text)
+
+    def preview(self):self.turn(sample=True)
+
+    def turn(self,text='',pcm=None,sample=False):
+        self.busy=True;self.controls();self.level.setValue(0)
+        lang=self.language();model=self.model.currentText();web=self.web.currentText().lower()
+        def job(emit,stop):
+            q=text
+            if sample:
+                answer='ආයුබෝවන්! අපි සිංහලෙන් කතා කරමු.' if lang=='si' else 'Hi there! How are you doing today?'
+            else:
+                if pcm is not None:
+                    emit('status','Transcribing…')
+                    q=core.call(dict(action='listen',pcm=base64.b64encode(pcm).decode(),lang=lang)).strip()
+                    if not q or q.startswith(('[','(')) or stop.is_set():return
+                emit('You',q)
+                emit('status','Reading web pages…' if core.wants_web(q,web) else 'Thinking locally…')
+                data=core.call(dict(action='chat',text=q,lang=lang,model=model,web=web))
+                answer=data['answer'];emit('LocalVoice',answer)
+                if data['sources']:emit('Sources',data['sources'])
+            if stop.is_set():return
+            emit('status','Preparing speech…')
+            audio=base64.b64decode(core.call(dict(action='voice',lang=lang,text=answer)))
+            with wave.open(io.BytesIO(audio)) as f:
+                rate=f.getframerate();samples=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
+            if stop.is_set():return
+            samples=np.pad(samples,(rate//6,0))
+            poses=shapes(samples,rate)
+            with sd.OutputStream(samplerate=rate,channels=1,dtype='float32',latency='low') as out:
+                emit('status','Speaking…')
+                emit('play',(poses,time.monotonic()+out.latency))
+                for i in range(0,len(samples),960):
+                    if stop.is_set():out.abort();return
+                    out.write(samples[i:i+960])
+        self.run(job)
+
+    def cancel(self):
+        self.gen+=1;self.stop_event.set();self.stop_event=threading.Event()
+        self.face.track=None;self.busy=False;self.controls()
+        self.status.setText('Listening   ·   Speak, then pause' if self.active else 'Microphone off')
+
+    def close_mic(self):
+        self.active=False
+        if self.mic is not None:self.mic.close();self.mic=None
+        self.buffers=[];self.loud=self.quiet=0;self.level.setValue(0)
+        self.frames=queue.Queue(40)
+
+    def toggle(self):
+        if self.active:self.close_mic();self.cancel();return
+        try:
+            if sd.default.device[0]<0:
+                sd._terminate();sd._initialize()
+            def capture(data,n,t,status):
+                if self.active and not self.busy:
+                    try:self.frames.put_nowait(data.copy())
+                    except queue.Full:pass
+            self.mic=sd.InputStream(samplerate=16000,channels=1,blocksize=800,dtype='int16',callback=capture)
+            self.mic.start();self.active=True;self.controls();self.status.setText('Listening   ·   Speak, then pause')
+        except Exception as e:
+            self.close_mic();self.status.setText('Connect a microphone and try again. '+str(e)[:80])
+
+    def poll(self):
+        if not self.active or self.busy:return
+        while not self.frames.empty():
+            x=self.frames.get_nowait();rms=float(np.sqrt(np.mean(x.astype('f')**2)))
+            self.level.setValue(min(100,int(rms/10)));self.buffers.append(x)
+            if rms>110:self.loud+=1;self.quiet=0
+            else:self.quiet+=1
+            if self.loud<3:
+                if self.quiet>4:self.loud=0
+                self.buffers=self.buffers[-16:]
+            elif self.quiet>=16 or len(self.buffers)>=600:
+                pcm=np.concatenate(self.buffers).tobytes()
+                self.buffers=[];self.loud=self.quiet=0;self.frames=queue.Queue(40)
+                self.turn(pcm=pcm);return
+
+    def closeEvent(self,event):
+        self.close_mic();self.stop_event.set()
+        for p in list(core.processes.values()):
+            if p.poll() is None:p.terminate()
+        event.accept()
+
+
+if __name__=='__main__':
+    import ctypes
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('LocalVoice.Windows')
+    app=QApplication(sys.argv)
+    app.setApplicationName('LocalVoice')
+    window=Window();window.show()
+    sys.exit(app.exec())

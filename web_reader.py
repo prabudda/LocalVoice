@@ -65,7 +65,7 @@ def clean(s):
 
 
 def terms(s):
-    return set(re.findall(r"[a-z0-9]{3,}",s.lower())) - STOP
+    return set(re.findall(r"[a-z0-9]{3,}|[\u0d80-\u0dff]{2,}",s.lower())) - STOP
 
 
 def article(link):
@@ -89,7 +89,11 @@ def article(link):
 def feed(link):
     raw = fetch(link,True)[1]
     if b'<!ENTITY' in raw: return []
-    items = ET.fromstring(raw).findall('.//item')
+    try:
+        items = ET.fromstring(raw).findall('.//item')
+    except ET.ParseError:
+        from lxml import etree
+        items = etree.fromstring(raw,etree.XMLParser(no_network=True,recover=True,resolve_entities=False)).findall('.//item')
     return [(i.findtext("title",""),i.findtext("link","")) for i in items[:24]]
 
 
@@ -97,7 +101,11 @@ def discover(query):
     news = NEWS.search(query)
     local = re.search(r'\b(australia[n]?|sydney|nsw|melbourne|queensland|perth|brisbane)\b',query,re.I)
     feeds = (AU if local else WORLD) if news else []
+    sri_lanka = re.search(r"\bsri lank(?:a|an)\b|ලංකා",query,re.I)
+    if news and sri_lanka:
+        feeds=["https://www.adaderana.lk/rss.php","https://www.dailymirror.lk/RSS_Feeds/Breaking-News/108"]
     keywords = terms(query)
+    if news and sri_lanka: keywords-=set(["sri","lanka","lankan"])
     pages = []
     urls = feeds + (["https://www.bing.com/search?format=rss&q="+url.quote_plus(query)] if keywords or not feeds else [])
     with futures.ThreadPoolExecutor(4) as pool:
