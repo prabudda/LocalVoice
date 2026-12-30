@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Media;
+
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -37,16 +37,6 @@ sealed class Worker : IDisposable {
             if(data.StartsWith("ERROR ")||data.Length==0)throw new Exception(data.Length==0?"No results":data);
             return data;
         }finally{gate.Release();}
-    }
-    public async Task Speak(string text,Task previous,CancellationToken token){
-        string audio=await Run(text,token);
-        await previous;
-        token.ThrowIfCancellationRequested();
-        using(var data=new MemoryStream(Convert.FromBase64String(audio)))
-        using(var player=new SoundPlayer(data))
-        using(token.Register(player.Stop)){
-            await Task.Run(()=>player.PlaySync(),token);
-        }
     }
     public void Dispose(){
         if(worker!=null){if(!worker.HasExited)worker.Kill();worker.Dispose();worker=null;}

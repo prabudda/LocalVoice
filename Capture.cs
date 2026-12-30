@@ -20,7 +20,7 @@ sealed class Capture : IDisposable {
     readonly int size=Marshal.SizeOf(typeof(Header));
     readonly List<IntPtr> buffers=new List<IntPtr>();
     readonly List<byte> audio=new List<byte>();
-    int index,loud,quiet;
+    int index,loud,quiet; double noise=30; bool paused;
     public int Level;
     public bool Speaking {get{return loud>=3;}}
     static void Check(int code){if(code!=0)throw new Exception("Microphone unavailable (Windows "+code+"). Check the default input.");}
@@ -38,6 +38,18 @@ sealed class Capture : IDisposable {
             Check(waveInStart(device));
         }catch{Dispose();throw;}
     }
+    public void Pause(){
+        if(paused)return;
+        Check(waveInReset(device));
+        paused=true;
+        audio.Clear();index=loud=quiet=Level=0;
+    }
+    public void Resume(){
+        if(!paused)return;
+        foreach(var p in buffers)Check(waveInAddBuffer(device,p,size));
+        Check(waveInStart(device));
+        paused=false;
+    }
     public byte[] Poll(){
         for(int i=0;i<buffers.Count;i++){
             var p=buffers[index];
@@ -49,10 +61,15 @@ sealed class Capture : IDisposable {
             for(int j=0;j+1<b.Length;j+=2){double v=BitConverter.ToInt16(b,j);sum+=v*v;}
             Level=(int)Math.Sqrt(sum/800);
             audio.AddRange(b);
-            if(Level>140){loud++;quiet=0;}else quiet++;
+            double threshold=Math.Max(65,noise*2.7);
+            if(Level>(Speaking?threshold*.65:threshold)){loud++;quiet=0;}
+            else{
+                quiet++;
+                if(!Speaking)noise=noise*.94+Math.Min(120,Level)*.06;
+            }
             if(!Speaking && quiet>4)loud=0;
-            if(!Speaking && audio.Count>16000)audio.RemoveRange(0,audio.Count-16000);
-            if((Speaking && quiet>=11)||audio.Count>=960000)return audio.ToArray();
+            if(!Speaking && audio.Count>28800)audio.RemoveRange(0,audio.Count-28800);
+            if((Speaking && quiet>=16)||audio.Count>=960000)return audio.ToArray();
         }
         return null;
     }
@@ -73,7 +90,13 @@ sealed class Capture : IDisposable {
     }
     public static string Transcribe(byte[] wav){
         var dir=AppDomain.CurrentDomain.BaseDirectory;
-        var info=new ProcessStartInfo(Path.Combine(dir,@"speech\Release\whisper-cli.exe"),"-m speech/base.en.bin -bs 1 -bo 1 -nt -np -otxt -of - -l en -t 4 -f -"){
+        string hints=Path.Combine(dir,"vocabulary.txt");
+        string prompt="";
+        if(File.Exists(hints)){
+            string words=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(hints),@"[^a-zA-Z0-9 ,.'-]"," ");
+            if(words.Trim().Length>0)prompt=" --prompt \""+words.Substring(0,Math.Min(240,words.Length))+"\"";
+        }
+        var info=new ProcessStartInfo(Path.Combine(dir,@"speech\Release\whisper-cli.exe"),"-m speech/small.en.bin -bs 4 -bo 4 -nt -np -otxt -of - -l en -t 6 -f -"+prompt){
             WorkingDirectory=dir,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         using(var proc=Process.Start(info)){
             var output=proc.StandardOutput.ReadToEndAsync();var errors=proc.StandardError.ReadToEndAsync();
@@ -84,6 +107,4 @@ sealed class Capture : IDisposable {
         }
     }
 }
-
-
 

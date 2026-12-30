@@ -1,6 +1,6 @@
 # LocalVoice
 
-Windows voice chat with local Whisper.cpp transcription, Ollama inference and a persistent Kokoro neural voice (af_heart). The microphone closes during replies and reopens after playback. Click **Interrupt** to cut in.
+Windows voice chat with local Whisper.cpp transcription, Ollama inference and a persistent Kokoro neural voice (af_heart). Microphone capture pauses during replies while the device stays open to reduce Bluetooth profile changes. **Test** plays two local phrases without using the microphone. Click **Interrupt** to cut in.
 
 ## Install
 
@@ -15,8 +15,10 @@ powershell -ExecutionPolicy Bypass -File .\neural.ps1
 
 These download Whisper, embedded Python, speech and search dependencies, and Kokoro assets under speech/. Building uses the Windows .NET Framework 4.8 compiler. Close the app before rebuilding.
 
-3. Open VoiceChat.exe. Choose **Start voice**, speak English and pause for about half a second. The green bar shows microphone level. Check the Windows default input and headset mute if it stays flat. Each turn is capped at 30 seconds. Typed prompts also get spoken answers.
+3. Open VoiceChat.exe. Choose **Start voice**, speak English and pause for about 0.8 seconds. The green bar shows microphone level. Check the Windows default input and headset mute if it stays flat. Each turn is capped at 30 seconds. Typed prompts also get spoken answers.
 4. **End voice** stops the session. **New chat** clears the transcript and context. Changing model also clears both.
+
+Whisper Small English uses four decoding beams. For names or jargon, optionally create a local vocabulary.txt next to the app with up to 240 characters of comma-separated English hints. Hints can bias recognition, so remove unrelated terms. This file is excluded from Git.
 
 ## Tools and privacy
 
