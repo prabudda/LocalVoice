@@ -20,7 +20,7 @@ These download Whisper, embedded Python, speech and search dependencies, and Kok
 
 ## Tools and privacy
 
-**Web** starts checked on each launch. Uncheck it to keep questions offline. Explicit search phrases and some timely topics such as weather or latest news send the current question (possibly with the search prefix stripped) to search providers via DDGS. Audio and previous turns stay on the computer. Search results are snippets and links, not full page verification. Check the displayed sources. The app does not send commands based on web results or model output.
+**Web** starts checked on each launch. Uncheck it to keep questions offline. Explicit search phrases and some timely topics such as weather or latest news send the current question (possibly with the search prefix stripped) to Bing, with DuckDuckGo, Yahoo and Startpage as fallbacks. Audio and previous turns stay on the computer. Search results are snippets and links, not full page verification. Check the displayed sources. The app does not send commands based on web results or model output.
 
 Try these English requests:
 
