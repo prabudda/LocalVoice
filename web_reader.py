@@ -65,7 +65,7 @@ def clean(s):
 
 
 def terms(s):
-    return set(re.findall(r"[a-z0-9]{3,}|[\u0d80-\u0dff]{2,}",s.lower())) - STOP
+    return set(re.findall(r"[a-z0-9]{3,}|\b(?:ai|ev|uk|eu|vr|ar|it)\b|[\u0d80-\u0dff]{2,}",s.lower())) - STOP
 
 
 def article(link):

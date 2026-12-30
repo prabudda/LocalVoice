@@ -42,7 +42,10 @@ w.mode.setCurrentIndex(1)
 w.duo_lang.setCurrentIndex(1 if '--si' in sys.argv else 0)
 w.duo_defaults()
 app.processEvents()
+w.duo_web.blockSignals(True)
+w.duo_web.setCurrentText('Auto' if '--web' in sys.argv else 'Off')
 w.topic.setText('නගරවල ගස් සිටුවීමේ වාසි මොනවාද?' if '--si' in sys.argv else 'Could cities run entirely on renewable energy?')
+if '--web' in sys.argv:w.topic.setText('අද ලංකාවේ පුවත්' if '--si' in sys.argv else 'Latest Australian news')
 if '--preview' in sys.argv:w.grab().save('speech/duo.png')
 class Muted:
     def __init__(self,**kw):self.latency=0
@@ -63,6 +66,9 @@ assert w.busy,w.duo_status.text()
 until(lambda:w.speakers[1].pose[0]>.28,10)
 if '--preview' in sys.argv:w.grab().save('speech/duo-active.png')
 assert w.speakers[0].track is None
+if '--web' in sys.argv:
+    assert w.sources_button.isEnabled() and 'https://' in w.source_view.toPlainText()
+    print('Linked sources verified')
 assert [n[0] for n in lines[:2]]==[0,1]
 w.halt.click()
 assert not w.busy and not w.halt.isEnabled() and not w.recent

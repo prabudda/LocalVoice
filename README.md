@@ -14,9 +14,13 @@ Use the mode selector beside LocalVoice and choose **Conversation mode**. End an
 
 Maya explores the topic and Tara tests ideas against practical examples. Each sees its own prior lines as assistant turns. They can share a loaded model while keeping separate roles and contexts. Defaults are Qwen 9B for English and Gemma 12B for Sinhala when installed. Picking different models can slow turns if both do not fit in memory. English uses two Kokoro voices. Sinhala uses the installed Piper voice with a different pitch and pace for Tara.
 
-The discussion has no turn or time limit. It runs until Stop, window closure or an error. One turn is prepared ahead while the other is playing. The topic and last ten turns go to Ollama, and the visible transcript is capped at 600 text blocks. The microphone, web reader, personal memory and external tools stay out of these discussions. Conversations are generated, not fact-checked.
+The discussion has no turn or time limit. It runs until Stop, window closure or an error. One turn is prepared ahead while the other is playing. The topic and last ten turns go to Ollama, and the visible transcript is capped at 600 text blocks. The microphone, personal memory and desktop tools stay out of these discussions.
 
-Run `.\speech\python\python.exe test_discussion.py` for a 100-turn simulation and a muted local two-speaker integration test. Add `--si` for Sinhala. The integration test uses the installed language models and speech engines.
+Choose **Web** before starting. **Auto** checks time-sensitive topics, URLs and follow-up questions. Either speaker may also request search keywords for a missing fact. **Always** requests research on each turn, subject to duplicate suppression. **Off** keeps the discussion offline. This setting is separate from ordinary voice chat. Search providers can receive the topic, a generated question, or search terms. Sinhala queries may be translated locally. Avoid private topics with web access enabled.
+
+Both speakers share the last two sets of page excerpts for up to five minutes. Identical queries are suppressed for 90 seconds. The **Sources** counter shows lookup attempts. Open the panel to see the initiating speaker, turn, retrieval time, search query, publication details when available, clickable links and failures. Stop cancels active research. Offline or blocked pages do not end the discussion. Check source dates and relevance before relying on a generated statement.
+
+Run `.\speech\python\python.exe test_discussion.py` for a 100-turn simulation and a muted local two-speaker integration test. Add `--si` for Sinhala and `--web` for a live sources test. Run `test_discussion_web.py` for simulated research tests. The integration test uses the installed language models and speech engines.
 
 ## Persistent memory
 

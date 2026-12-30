@@ -107,7 +107,7 @@ def playback(audio,emit,stop,cue=False):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('LocalVoice  ·  Conversations')
+        self.setWindowTitle('LocalVoice  ·  Conversations + Web')
         self.resize(1020,700);self.setMinimumSize(820,540)
         self.setStyleSheet("""
         QWidget{background:#0d1821;color:#eaf4f5;font:11pt 'Segoe UI';}
@@ -193,7 +193,24 @@ class Window(QWidget):
         settings.addWidget(QLabel('Language'))
         self.duo_lang=QComboBox();self.duo_lang.addItems(['English','සිංහල  ·  Sinhala'])
         self.duo_lang.setCurrentIndex(self.lang.currentIndex());settings.addWidget(self.duo_lang)
-        settings.addStretch();settings.addWidget(QLabel('Local discussion   ·   Microphone off   ·   No saved notes'))
+        settings.addSpacing(12);settings.addWidget(QLabel('Web'))
+        self.duo_web=QComboBox();self.duo_web.addItems(['Auto','Always','Off'])
+        self.duo_web.setCurrentText(self.settings.value('discussionWeb','Auto'))
+        self.duo_web.setToolTip('Auto looks up current topics and missing facts. Always checks each turn. Off keeps the whole discussion offline.')
+        self.duo_web.currentTextChanged.connect(lambda mode:self.settings.setValue('discussionWeb',mode))
+        settings.addWidget(self.duo_web)
+        self.sources_button=QPushButton('Sources');settings.addWidget(self.sources_button)
+        self.sources_button.setEnabled(False)
+        self.source_panel=QDialog(self);self.source_panel.resize(720,510)
+        self.source_panel.setWindowTitle('LocalVoice  ·  Discussion sources')
+        panel=QVBoxLayout(self.source_panel)
+        panel.addWidget(QLabel('Public pages checked during this discussion   ·   Newest at the bottom'))
+        self.source_view=QTextBrowser();self.source_view.setOpenExternalLinks(True)
+        self.source_view.document().setMaximumBlockCount(500)
+        panel.addWidget(self.source_view)
+        self.sources_button.clicked.connect(self.source_panel.show)
+        self.source_count=0
+        settings.addStretch();settings.addWidget(QLabel('Microphone off   ·   No saved notes'))
         body=QHBoxLayout();body.setSpacing(12);layout.addLayout(body,1)
         self.speakers=[];self.speaker_models=[];self.labels=[]
         for idx,name in enumerate(discussion.NAMES):
@@ -247,7 +264,8 @@ class Window(QWidget):
         models=[p.currentText() for p in self.speaker_models]
         if not all(models):
             self.duo_status.setText('Select a local model for each speaker.');return
-        self.discussion=discussion.Discussion(topic,models,'si' if self.duo_lang.currentIndex() else 'en')
+        self.discussion=discussion.Discussion(topic,models,'si' if self.duo_lang.currentIndex() else 'en',self.duo_web.currentText().lower())
+        self.source_count=0;self.source_view.clear();self.sources_button.setEnabled(False);self.sources_button.setText('Sources')
         self.dialogue.clear();self.duo_status.setText('Preparing the discussion…')
         self.busy=True;self.controls()
         session=self.discussion
@@ -261,6 +279,12 @@ class Window(QWidget):
 
     def receive_discussion(self,event,value):
         if event=='status':self.duo_status.setText(value)
+        if event=='sources':
+            side,count,notice=value
+            self.source_count+=1
+            self.sources_button.setEnabled(True)
+            self.sources_button.setText('Sources  ·  '+str(self.source_count))
+            self.append('Sources',f'Turn {count}   ·   {discussion.NAMES[side]}\n'+notice,self.source_view)
         if event=='line':
             side,text,count=value
             self.highlight(side)
@@ -286,7 +310,7 @@ class Window(QWidget):
         idle=not self.active and not self.busy
         for w in [self.lang,self.model,self.web,self.new,self.clear,self.test,self.text,self.submit]:
             w.setEnabled(idle)
-        for widget in [self.mode,self.begin,self.topic,self.duo_lang,*self.speaker_models]:
+        for widget in [self.mode,self.begin,self.topic,self.duo_lang,self.duo_web,*self.speaker_models]:
             widget.setEnabled(idle)
         self.halt.setEnabled(self.discussion is not None)
         self.interrupt.setEnabled(self.busy)
