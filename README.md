@@ -8,6 +8,16 @@ Choose **English** or **සිංහල · Sinhala**. Use **Test voice** to prev
 
 Language, model and Web preferences persist using Windows user settings. The default models are qwen3.5:9b for English and gemma4:12b for Sinhala when installed. Only models available on your PC appear in the list.
 
+## Conversation mode
+
+Use the mode selector beside LocalVoice and choose **Conversation mode**. End any active voice session first. Set the language and the model under each speaker, enter a topic, then press **Start discussion** or Enter. **Stop** interrupts playback and cancels the next turn. Switch back to **Voice chat** to resume your own chat.
+
+Maya explores the topic and Tara tests ideas against practical examples. Each sees its own prior lines as assistant turns. They can share a loaded model while keeping separate roles and contexts. Defaults are Qwen 9B for English and Gemma 12B for Sinhala when installed. Picking different models can slow turns if both do not fit in memory. English uses two Kokoro voices. Sinhala uses the installed Piper voice with a different pitch and pace for Tara.
+
+The discussion has no turn or time limit. It runs until Stop, window closure or an error. One turn is prepared ahead while the other is playing. The topic and last ten turns go to Ollama, and the visible transcript is capped at 600 text blocks. The microphone, web reader, personal memory and external tools stay out of these discussions. Conversations are generated, not fact-checked.
+
+Run `.\speech\python\python.exe test_discussion.py` for a 100-turn simulation and a muted local two-speaker integration test. Add `--si` for Sinhala. The integration test uses the installed language models and speech engines.
+
 ## Persistent memory
 
 The Windows and browser clients share %LOCALAPPDATA%\LocalVoice\memory.sqlite3. New conversations are not archived. In the background the selected local model extracts up to three short English notes from each user message. It prioritizes durable facts, preferences, projects and decisions. It can miss or misinterpret details. Saying "Remember that I prefer short answers" makes a preference explicit. Matching topics are updated. If extraction fails, no raw conversation is substituted. The Windows memory button shows an exclamation mark if an update fails.

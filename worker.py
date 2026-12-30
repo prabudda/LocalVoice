@@ -2,8 +2,10 @@
 import base64, io, json, re, sys, wave
 
 def audio(text):
+    second=isinstance(text,dict) and text.get('speaker')==1
+    if isinstance(text,dict): text=text['text']
     text = re.sub(r'https?://\S+|[`*#]', '', text).strip() or 'See the link on screen.'
-    samples, rate = engine.create(text, voice="af_heart", speed=1.06, lang="en-us")
+    samples, rate = engine.create(text, voice="bf_emma" if second else "af_heart", speed=1.02 if second else 1.06, lang="en-gb" if second else "en-us")
     buf = io.BytesIO()
     with wave.open(buf, 'wb') as w:
         w.setparams((1,2,rate,0,'NONE',''))

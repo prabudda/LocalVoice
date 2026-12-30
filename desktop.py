@@ -9,17 +9,25 @@ from PySide6.QtCore import Qt,QTimer,QObject,Signal,QRectF,QSettings,QSize
 from PySide6.QtGui import QPainter,QPainterPath,QIcon,QColor,QPen,QPixmap,QTextCursor,QFont,QTextCharFormat
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QTextBrowser,QComboBox,QLineEdit,
-    QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame,QCheckBox)
+    QPushButton,QVBoxLayout,QHBoxLayout,QMessageBox,QDialog,QProgressBar,QFrame,QCheckBox,QStackedWidget)
 import conversation as core
 import cues
+import discussion
 
 
 class Face(QWidget):
-    def __init__(self):
+    def __init__(self,alternate=False):
         super().__init__()
         self.setMinimumSize(230,240)
         svg=(ROOT/'portrait.svg').read_text(encoding='utf-8-sig').split('<svg ',1)[1].split('<g id="lips"')[0]
         svg='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+svg.replace(' href=', ' xlink:href=')+'</g></svg>'
+        self.alternate=alternate
+        if alternate:
+            for base,color in [('#71e3c8','#e5b4ff'),('#209891','#9564c6'),('#125b68','#553d83'),
+                               ('#492d41','#87442d'),('#281e34','#52252a'),('#171628','#3b202c'),
+                               ('#684052','#bc7448'),('#215059','#513f66'),('#66d7c6','#c5a4ef')]:
+                svg=svg.replace(base,color)
+            svg=svg.replace('<g id="eyes">','<g fill="none" stroke="#442939" stroke-width="4"><rect x="102" y="174" width="66" height="48" rx="20"/><rect x="192" y="174" width="66" height="48" rx="20"/><path d="M168 191 Q180 185 192 191"/></g><g id="eyes">')
         self.open=QSvgRenderer(svg.encode())
         blink=svg.replace('<g id="eyes">','<g id="eyes" transform="translate(0 187.15) scale(1 .05)">')
         self.blink=QSvgRenderer(blink.encode())
@@ -32,6 +40,7 @@ class Face(QWidget):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         now=time.monotonic()
+        now_phase=now+1.6 if self.alternate else now
         target=np.zeros(3)
         if self.track:
             frames,start=self.track
@@ -40,13 +49,13 @@ class Face(QWidget):
         self.pose+=.65*(target-self.pose)
         opening,rounded,teeth=self.pose
         scale=min(self.width()/360,self.height()/390)
-        p.translate(self.width()/2,self.height()/2+math.sin(now*1.6)*2+opening*2)
+        p.translate(self.width()/2,self.height()/2+math.sin(now_phase*1.6)*2+opening*2)
         # A single quiet dip acknowledges the end of a turn during ASR.
         phase=(now-self.nod_start)/.56
         nod=math.sin(math.pi*phase)**2 if 0<phase<1 else 0
         p.scale(scale,scale);p.translate(-180,-190)
         p.translate(180,315);p.rotate(-1.6*nod);p.scale(1,1-.044*nod);p.translate(-180,-315)
-        (self.blink if now%4.7<.13 else self.open).render(p,QRectF(0,0,360,380))
+        (self.blink if now_phase%4.7<.13 else self.open).render(p,QRectF(0,0,360,380))
         p.translate(180,255)
         w=25+opening*5-rounded*13+teeth*3
         h=opening*23+teeth*3
@@ -98,7 +107,7 @@ def playback(audio,emit,stop,cue=False):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('LocalVoice  ·  Adaptive voice')
+        self.setWindowTitle('LocalVoice  ·  Conversations')
         self.resize(1020,700);self.setMinimumSize(820,540)
         self.setStyleSheet("""
         QWidget{background:#0d1821;color:#eaf4f5;font:11pt 'Segoe UI';}
@@ -123,9 +132,16 @@ class Window(QWidget):
         def button(box,name,fn):
             b=QPushButton(name);b.clicked.connect(fn);box.addWidget(b);return b
         top=row();title=QLabel('LocalVoice');title.setObjectName('title');top.addWidget(title);top.addStretch()
+        self.mode=QComboBox();self.mode.addItems(['Voice chat','Conversation mode'])
+        self.mode.setMinimumWidth(198);top.insertWidget(1,self.mode)
+        self.discussion=None
         self.mem=button(top,'Memory',self.memory_dialog)
         self.clear=button(top,'Clear memory',self.erase)
         self.new=button(top,'New chat',self.reset)
+        self.pages=QStackedWidget()
+        layout.addWidget(self.pages,1)
+        primary=QWidget();self.pages.addWidget(primary)
+        layout=QVBoxLayout(primary);layout.setContentsMargins(0,0,0,0);layout.setSpacing(14)
         options=row()
         self.lang=QComboBox();self.lang.addItems(['English','සිංහල  ·  Sinhala'])
         self.lang.setCurrentIndex(int(self.settings.value('language',0)))
@@ -156,6 +172,8 @@ class Window(QWidget):
         last=row();last.addStretch()
         self.talk=button(last,'Start voice',self.toggle);self.talk.setObjectName('talk');self.talk.setMinimumWidth(195)
         self.interrupt=button(last,'Interrupt',self.cancel);last.addStretch()
+        self.make_discussion()
+        self.mode.currentIndexChanged.connect(self.change_mode)
         self.tick=QTimer(self);self.tick.timeout.connect(self.poll);self.tick.start(35)
         self.buffers=[];self.loud=self.quiet=0
         self.reset()
@@ -168,6 +186,95 @@ class Window(QWidget):
         paint=QPainter(self.icon);self.face.open.render(paint);paint.end()
         self.setWindowIcon(QIcon(self.icon))
 
+    def make_discussion(self):
+        page=QWidget();self.pages.addWidget(page)
+        layout=QVBoxLayout(page);layout.setContentsMargins(0,0,0,0);layout.setSpacing(14)
+        settings=QHBoxLayout();layout.addLayout(settings)
+        settings.addWidget(QLabel('Language'))
+        self.duo_lang=QComboBox();self.duo_lang.addItems(['English','සිංහල  ·  Sinhala'])
+        self.duo_lang.setCurrentIndex(self.lang.currentIndex());settings.addWidget(self.duo_lang)
+        settings.addStretch();settings.addWidget(QLabel('Local discussion   ·   Microphone off   ·   No saved notes'))
+        body=QHBoxLayout();body.setSpacing(12);layout.addLayout(body,1)
+        self.speakers=[];self.speaker_models=[];self.labels=[]
+        for idx,name in enumerate(discussion.NAMES):
+            card=QFrame();card.setObjectName('stage');column=QVBoxLayout(card)
+            label=QLabel(name);label.setAlignment(Qt.AlignCenter);column.addWidget(label)
+            label.setStyleSheet('background:transparent;font-size:15pt;font-weight:600')
+            face=Face(bool(idx));face.setMinimumSize(153,150);column.addWidget(face,1)
+            picker=QComboBox();picker.setMinimumWidth(145)
+            picker.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            picker.setToolTip('Ollama model for '+name+'. Matching models use separate contexts.')
+            column.addWidget(picker);body.addWidget(card,3)
+            self.labels.append(label);self.speakers.append(face);self.speaker_models.append(picker)
+        self.dialogue=QTextBrowser();self.dialogue.document().setMaximumBlockCount(600)
+        self.dialogue.setPlaceholderText('Maya and Tara will take turns asking each other questions. Enter a topic to begin.')
+        body.addWidget(self.dialogue,5)
+        self.duo_status=QLabel('Choose a topic. The discussion continues until you press Stop.')
+        self.duo_status.setObjectName('status');self.duo_status.setWordWrap(True);layout.addWidget(self.duo_status)
+        entry=QHBoxLayout();layout.addLayout(entry);entry.addWidget(QLabel('Topic'))
+        self.topic=QLineEdit();self.topic.setMaxLength(600)
+        self.topic.setPlaceholderText('Could cities run entirely on renewable energy?')
+        entry.addWidget(self.topic,1)
+        self.begin=QPushButton('Start discussion');self.begin.setObjectName('talk');entry.addWidget(self.begin)
+        self.halt=QPushButton('Stop');self.halt.setMinimumWidth(90);entry.addWidget(self.halt)
+        self.halt.setStyleSheet('QPushButton:enabled{background:#883e4b;color:white}')
+        self.begin.clicked.connect(self.start_discussion);self.topic.returnPressed.connect(self.start_discussion)
+        self.halt.clicked.connect(self.stop_discussion)
+        self.duo_lang.currentIndexChanged.connect(self.duo_defaults)
+
+    def change_mode(self,index):
+        self.pages.setCurrentIndex(index)
+        for item in (self.mem,self.clear,self.new):item.setVisible(not index)
+        if index:
+            self.topic.setFocus()
+
+    def duo_defaults(self):
+        name='gemma4:12b' if self.duo_lang.currentIndex() else 'qwen3.5:9b'
+        for picker in self.speaker_models:picker.setCurrentText(name)
+
+    def highlight(self,current=None):
+        for i,label in enumerate(self.labels):
+            if i!=current:self.speakers[i].track=None
+            color=('#82e6cd','#e1b4ff')[i] if i==current else '#afc0cc'
+            label.setText(('●  ' if current==i else '')+discussion.NAMES[i])
+            label.setStyleSheet('background:transparent;font-size:15pt;font-weight:600;color:'+color)
+
+    def start_discussion(self):
+        if self.busy or self.active or not self.mode.currentIndex():return
+        topic=self.topic.text().strip()
+        if not topic:
+            self.duo_status.setText('Enter a topic first.');self.topic.setFocus();return
+        models=[p.currentText() for p in self.speaker_models]
+        if not all(models):
+            self.duo_status.setText('Select a local model for each speaker.');return
+        self.discussion=discussion.Discussion(topic,models,'si' if self.duo_lang.currentIndex() else 'en')
+        self.dialogue.clear();self.duo_status.setText('Preparing the discussion…')
+        self.busy=True;self.controls()
+        session=self.discussion
+        self.run(lambda emit,stop:session.run(emit,stop,playback))
+
+    def stop_discussion(self):
+        if not self.discussion:return
+        self.discussion.stop()
+        self.discussion=None;self.cancel();self.highlight()
+        self.duo_status.setText('Stopped   ·   Edit the topic or start again.')
+
+    def receive_discussion(self,event,value):
+        if event=='status':self.duo_status.setText(value)
+        if event=='line':
+            side,text,count=value
+            self.highlight(side)
+            name=discussion.NAMES[side]
+            self.duo_status.setText('Turn '+str(count)+'   ·   '+name+' is speaking')
+            self.append(name,text,self.dialogue)
+        if event=='animate':
+            side,track=value
+            self.speakers[side].track=track
+        if event=='rest':self.highlight()
+        if event=='error':self.duo_status.setText('Discussion paused by an error. '+value[:180])
+        if event=='done':
+            self.discussion=None;self.highlight();self.busy=False;self.controls()
+
     def language(self):return 'si' if self.lang.currentIndex() else 'en'
 
     def choose(self):
@@ -179,6 +286,9 @@ class Window(QWidget):
         idle=not self.active and not self.busy
         for w in [self.lang,self.model,self.web,self.new,self.clear,self.test,self.text,self.submit]:
             w.setEnabled(idle)
+        for widget in [self.mode,self.begin,self.topic,self.duo_lang,*self.speaker_models]:
+            widget.setEnabled(idle)
+        self.halt.setEnabled(self.discussion is not None)
         self.interrupt.setEnabled(self.busy)
         self.talk.setEnabled(self.active or idle)
         self.talk.setText('End voice' if self.active else 'Start voice')
@@ -192,11 +302,12 @@ class Window(QWidget):
         self.recent=[];self.log.clear()
         self.log.setPlaceholderText('ආයුබෝවන්!   /   Hello!   ·   Start voice or type below.')
 
-    def append(self,label,text):
-        cursor=self.log.textCursor()
+    def append(self,label,text,view=None):
+        if view is None:view=self.log
+        cursor=view.textCursor()
         cursor.movePosition(QTextCursor.End)
         fmt=QTextCharFormat()
-        fmt.setForeground(QColor('#8cdec9' if label=='You' else '#9bc9f3'))
+        fmt.setForeground(QColor('#8cdec9' if label in ('You','Maya') else '#e1b4ff' if label=='Tara' else '#9bc9f3'))
         fmt.setFontWeight(QFont.DemiBold)
         cursor.insertText(label+'\n',fmt)
         for line in text.splitlines():
@@ -206,7 +317,7 @@ class Window(QWidget):
                 fmt.setForeground(QColor('#90d9c7'))
             cursor.insertText(line+'\n',fmt)
         cursor.insertText('\n',QTextCharFormat())
-        self.log.setTextCursor(cursor);self.log.ensureCursorVisible()
+        view.setTextCursor(cursor);view.ensureCursorVisible()
 
     def memory_dialog(self):
         dialog=QDialog(self);dialog.resize(680,540);dialog.setWindowTitle('LocalVoice  ·  Memory')
@@ -235,7 +346,10 @@ class Window(QWidget):
 
     def receive(self,ident,event,value):
         if ident!=self.gen:return
+        if self.discussion is not None:return self.receive_discussion(event,value)
         if event=='models':
+            for picker in self.speaker_models:picker.addItems(value)
+            self.duo_defaults()
             self.model.addItems(value);self.choose()
             if not value:self.status.setText('No local models installed.')
         if event=='status':self.status.setText(value)
@@ -350,6 +464,7 @@ class Window(QWidget):
                 self.turn(pcm=pcm);return
 
     def closeEvent(self,event):
+        if self.discussion:self.discussion.stop()
         self.close_mic();self.stop_event.set()
         for p in list(core.processes.values()):
             if p.poll() is None:p.terminate()
@@ -361,5 +476,7 @@ if __name__=='__main__':
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('LocalVoice.Windows')
     app=QApplication(sys.argv)
     app.setApplicationName('LocalVoice')
-    window=Window();window.show()
+    window=Window()
+    if '--discussion' in sys.argv:window.mode.setCurrentIndex(1)
+    window.show()
     sys.exit(app.exec())

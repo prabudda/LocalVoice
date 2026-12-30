@@ -30,7 +30,7 @@ class Speaker:
         self.tokenizer = Tokenizer(vocab=self.ids)
         self.model = load(name)
 
-    def speak(self, text):
+    def speak(self, text, second=False):
         text = re.sub(r'https?://\S+|[`*#]|\[\d+\]', '', text).strip() or 'තිරය බලන්න.'
         phones = self.tokenizer.phonemize(text,lang='si')
         tokens = self.ids['^'][:]
@@ -40,10 +40,10 @@ class Speaker:
         tokens.extend(self.ids['$'])
         inputs = {'input': np.array([tokens],np.int64),
                   'input_lengths':np.array([len(tokens)],np.int64),
-                  'scales':np.array([0.55,1.12,0.65],np.float32)}
+                  'scales':np.array([0.55,1.07 if second else 1.12,0.65],np.float32)}
         samples = self.model.run(None,inputs)[0].reshape(-1)
         # Match LocalVoice's shared 24 kHz mono playback queue.
-        x = np.interp(np.arange(0,len(samples),self.rate/24000),np.arange(len(samples)),samples)
+        x = np.interp(np.arange(0,len(samples),self.rate*(.91 if second else 1)/24000),np.arange(len(samples)),samples)
         buf = io.BytesIO()
         with wave.open(buf,'wb') as w:
             w.setparams((1,2,24000,0,'NONE',''))
@@ -109,12 +109,12 @@ if __name__=='__main__':
     for line in sys.stdin:
         try:
             msg=json.loads(line)
-            if msg.startswith('PCM:'):
+            if isinstance(msg,str) and msg.startswith('PCM:'):
                 if listener is None: listener=Listener()
                 result=listener.listen(base64.b64decode(msg[4:])) or '[silence]'
             else:
                 if speaker is None: speaker=Speaker()
-                result=speaker.speak(msg)
+                result=speaker.speak(msg["text"],msg["speaker"]==1) if isinstance(msg,dict) else speaker.speak(msg)
             print(json.dumps(result),flush=True)
         except Exception as err:
             print(json.dumps("ERROR "+str(err)),flush=True)
