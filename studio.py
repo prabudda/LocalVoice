@@ -27,6 +27,8 @@ class Face(QWidget):
         self.active=False
         self.listening_live=False
         self.thinking_live=False
+        self.rendered_frame=None
+        self.rendered_overlay=None
         self.accent='#ffbe7e'
         self.corner_radius=14
         self.set_identity(identity)
@@ -308,6 +310,8 @@ class Face(QWidget):
         frame=animation.image(self.epoch,video_index) if self.track else None
         self.overlay=None
         if frame is None:frame=self.listening(now)
+        self.rendered_frame=frame
+        self.rendered_overlay=self.overlay
         if frame is None:
             p.drawPixmap(QRectF(0,0,358,358),self.camera,QRectF(self.camera.rect()))
         else:

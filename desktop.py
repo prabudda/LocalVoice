@@ -19,6 +19,7 @@ from studio import Face, Waveform
 from listener import Listeners
 from studio_link import Envelope, animation
 from discussion_archive import Archive
+from podcast_recorder import PodcastRecorder, ffmpeg_path
 
 
 def shapes(x,rate):
@@ -35,6 +36,7 @@ def shapes(x,rate):
 
 class Events(QObject):
     change=Signal(int,str,object)
+    recorded=Signal(str,str)
 
 
 def output_routes():
@@ -72,7 +74,7 @@ def rounded_avatar_icon(pixmap,size=48,radius=12):
     return QIcon(canvas)
 
 
-def _play_audio(audio,emit,stop,cue=False,delivery=None,pad_div=None):
+def _play_audio(audio,emit,stop,cue=False,delivery=None,pad_div=None,on_audio=None):
     with wave.open(io.BytesIO(audio)) as f:
         rate=f.getframerate();samples=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
     if stop.is_set():return
@@ -88,25 +90,32 @@ def _play_audio(audio,emit,stop,cue=False,delivery=None,pad_div=None):
         poses.pcm=np.interp(positions,np.arange(len(samples)),samples).astype('<f4').tobytes()
     cursor=0
     error=None
-    for route in output_routes():
-        if stop.is_set() or (error and stop.wait(.2)):return
-        try:
-            with sd.OutputStream(samplerate=rate,channels=1,dtype='float32',latency='low',**route) as out:
-                if not cue:emit('status','Speaking…')
-                emit('play',(poses,time.monotonic()+out.latency-cursor/rate))
-                while cursor<len(samples):
-                    if stop.is_set():out.abort();return
-                    block=samples[cursor:cursor+960]
-                    out.write(block)
-                    cursor+=len(block)
-            return
-        except (sd.PortAudioError,OSError) as exc:
-            if stop.is_set() or cursor==len(samples):return
-            error=exc
-            emit('play',None)
-            if cue:return
-            emit('status','Reconnecting to Windows audio…')
-    if error:raise error
+    play_origin=None
+    try:
+        for route in output_routes():
+            if stop.is_set() or (error and stop.wait(.2)):return
+            try:
+                with sd.OutputStream(samplerate=rate,channels=1,dtype='float32',latency='low',**route) as out:
+                    if not cue:emit('status','Speaking…')
+                    origin=time.monotonic()+out.latency-cursor/rate
+                    if play_origin is None:play_origin=origin
+                    emit('play',(poses,origin))
+                    while cursor<len(samples):
+                        if stop.is_set():out.abort();return
+                        block=samples[cursor:cursor+960]
+                        out.write(block)
+                        cursor+=len(block)
+                return
+            except (sd.PortAudioError,OSError) as exc:
+                if stop.is_set() or cursor==len(samples):return
+                error=exc
+                emit('play',None)
+                if cue:return
+                emit('status','Reconnecting to Windows audio…')
+        if error:raise error
+    finally:
+        if on_audio is not None and cursor>0 and play_origin is not None:
+            on_audio(samples[:cursor],rate,play_origin)
 
 
 def playback(audio,emit,stop,cue=False,delivery=None):
@@ -122,15 +131,26 @@ def voice_playback(audio,emit,stop,delivery=None,continuation=False):
     return playback(audio,emit,stop,delivery=delivery)
 
 
-def discussion_playback(audio,emit,stop):
+def discussion_playback(audio,emit,stop,on_audio=None):
     started=time.monotonic()
     try:
-        playback(audio,emit,stop)
+        if on_audio is not None and playback is _default_playback:
+            _play_audio(audio,emit,stop,on_audio=on_audio)
+        else:
+            playback(audio,emit,stop)
+            if on_audio is not None:
+                with wave.open(io.BytesIO(audio)) as f:
+                    rate=f.getframerate();s=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
+                on_audio(np.pad(s,(rate//6,0)),rate,started)
     except (sd.PortAudioError,OSError) as error:
         if stop.is_set():return
         emit('play',None)
         # PortAudio's __str__ may query the missing host again.
         emit('audio_unavailable',str(error.args[0]) if error.args else 'Output unavailable')
+        if on_audio is not None:
+            with wave.open(io.BytesIO(audio)) as f:
+                rate=f.getframerate();s=np.frombuffer(f.readframes(f.getnframes()),'<i2').astype('f')/32768
+            on_audio(np.pad(s,(rate//6,0)),rate,started)
         # Preserve the discussion pace and deadline while the output is offline.
         # The next speaker opens a fresh stream and tries the defaults again.
         remaining=discussion.Discussion.seconds(audio)-(time.monotonic()-started)
@@ -199,6 +219,12 @@ class Window(QWidget):
         self._stream_pos=None
         self._stream_speaker=None
         self.events=Events();self.events.change.connect(self.receive)
+        self.events.recorded.connect(self._on_recording_saved)
+        self.recorder=None
+        self.finalizing_recording=False
+        self.record_timer=QTimer(self)
+        self.record_timer.setTimerType(Qt.PreciseTimer)
+        self.record_timer.timeout.connect(self._capture_recording_frame)
         self.stop_event=threading.Event()
         self.frames=queue.Queue(40)
         layout=QVBoxLayout(self);layout.setContentsMargins(22,16,22,18);layout.setSpacing(12)
@@ -408,8 +434,13 @@ class Window(QWidget):
         self.text_only=QCheckBox('Text only')
         self.text_only.setToolTip('Run the panel in the group chat without generating speech or opening an audio device.')
         self.text_only.setChecked(self.settings.value('discussionTextOnly',False,type=bool))
-        self.text_only.toggled.connect(lambda on:self.settings.setValue('discussionTextOnly',on))
+        self.text_only.toggled.connect(lambda on:(self.settings.setValue('discussionTextOnly',on),self._sync_record_option()))
         settings.addWidget(self.text_only)
+        self.record_video=QCheckBox('Record video')
+        has_ff=bool(ffmpeg_path())
+        self.record_video.setChecked(has_ff and self.settings.value('discussionRecordVideo',False,type=bool))
+        self.record_video.toggled.connect(lambda on:self.settings.setValue('discussionRecordVideo',on))
+        settings.addWidget(self.record_video)
         settings.addStretch()
         self.clock=QLabel();self.clock.setStyleSheet('color:#ffc78a;font:bold 11pt Consolas');settings.addWidget(self.clock)
         self.clock_timer=QTimer(self);self.clock_timer.timeout.connect(self.show_time);self.clock_timer.start(500)
@@ -500,10 +531,41 @@ class Window(QWidget):
         self.halt.clicked.connect(self.stop_discussion)
         self.duo_lang.currentIndexChanged.connect(self.duo_defaults)
 
+    def _sync_record_option(self):
+        has_ff=bool(ffmpeg_path())
+        if not has_ff:
+            self.record_video.setChecked(False)
+            self.record_video.setEnabled(False)
+            self.record_video.setToolTip('Install FFmpeg on PATH to record YouTube-ready 1080p MP4 podcast videos.')
+        elif self.text_only.isChecked():
+            self.record_video.setEnabled(False)
+            self.record_video.setToolTip('Turn off Text only to record a 1080p MP4 podcast video with avatars and audio.')
+        else:
+            self.record_video.setEnabled(not self.busy and not self.active)
+            self.record_video.setToolTip('Record a YouTube-ready 1080p MP4 video (animated avatars, captions, waveform and studio audio) in '+str(self.export_folder))
+
+    def _capture_recording_frame(self):
+        if self.recorder is not None:
+            self.recorder.capture(self.speakers)
+
+    def _on_recording_saved(self,path,error):
+        self.finalizing_recording=False
+        self.controls()
+        if error:
+            self.duo_status.setText('Video save failed: '+error[:140])
+            QMessageBox.warning(self,'Video recording failed',error)
+        elif path:
+            name=pathlib.Path(path).name
+            self.duo_status.setText('YouTube MP4 saved   ·   '+name)
+            self.duo_status.setToolTip(path)
+        if self.closing_window and self.discussion is None:
+            QTimer.singleShot(0,self.close)
+
     def folder_hint(self):
         self.markdown.setToolTip('Save a readable, unencrypted copy of each discussion, including its transcript, in '+str(self.export_folder))
-        self.choose_folder.setToolTip('Choose the Markdown folder. Current folder: '+str(self.export_folder))
+        self.choose_folder.setToolTip('Choose the export folder for Markdown and MP4 recordings. Current folder: '+str(self.export_folder))
         self.open_folder.setToolTip(str(self.export_folder))
+        if hasattr(self,'record_video'):self._sync_record_option()
 
     def pick_folder(self):
         folder=QFileDialog.getExistingDirectory(self,'Choose a folder for readable Markdown copies',
@@ -650,9 +712,10 @@ class Window(QWidget):
         self.topic.setReadOnly(active)
         self.topic.setStyleSheet('color:#fff;background:#151d27;font-weight:600' if active else '')
         self.panel_size()
-        self.broadcast.setText(('   ●   ON AIR   ' if self.discussion.voice else '   ●   LIVE CHAT   ') if active else '   STANDBY   ')
-        color='#ff897f' if active else '#bac5cf'
-        bg='#49272d' if active else '#25303b'
+        recording=self.recorder is not None
+        self.broadcast.setText(('   ●   REC  ·  ON AIR   ' if recording else '   ●   ON AIR   ' if self.discussion.voice else '   ●   LIVE CHAT   ') if active else '   STANDBY   ')
+        color='#ff6f7d' if recording else '#ff897f' if active else '#bac5cf'
+        bg='#5a1f28' if recording else '#49272d' if active else '#25303b'
         self.broadcast.setStyleSheet(f'color:{color};background:{bg};border-radius:8px;font:bold 10pt "Segoe UI"')
         self.started_at=time.monotonic() if active else None
 
@@ -716,6 +779,15 @@ class Window(QWidget):
         self.listener_track=None
         self.continuation=False
         for face in self.speakers:face.reset_feeling()
+        self.panel_size()
+        self.recorder=None
+        if self.record_video.isChecked() and self.discussion.voice:
+            try:
+                self.recorder=PodcastRecorder(self.export_folder,topic,self.panel,self.visible_seats)
+                self.record_timer.start(33)
+            except Exception as exc:
+                self.recorder=None
+                QMessageBox.warning(self,'Video recording unavailable',str(exc))
         self.studio_state()
         self.stage.setVisible(self.discussion.voice)
         self.source_count=0;self.source_view.clear();self.sources_button.setEnabled(False);self.sources_button.setText('Sources')
@@ -723,7 +795,9 @@ class Window(QWidget):
         self.dialogue.clear();self.duo_status.setToolTip('');self.duo_status.setText('Preparing the discussion…')
         self.busy=True;self.controls()
         session=self.discussion
-        self.run(lambda emit,stop:session.run(emit,stop,discussion_playback))
+        rec=self.recorder
+        play_fn=(lambda audio,emit,stop,r=rec:discussion_playback(audio,emit,stop,on_audio=r.add_audio)) if rec is not None else discussion_playback
+        self.run(lambda emit,stop:session.run(emit,stop,play_fn))
 
     def stop_discussion(self):
         if not self.discussion:return
@@ -769,6 +843,7 @@ class Window(QWidget):
             self.continuation=False
             side,text,count=value
             if self.discussion.voice:self.highlight(side)
+            if self.recorder is not None:self.recorder.set_speaker(side,text,append=False)
             name=self.discussion.panel.names[side]
             self.duo_status.setText('Turn '+str(count)+'   ·   '+name+(' is speaking' if self.discussion.voice else '   ·   Text only'))
             self.append(name,text,self.dialogue)
@@ -776,6 +851,7 @@ class Window(QWidget):
             self.continuation=True
             side,text=value
             self.highlight(side)
+            if self.recorder is not None:self.recorder.set_speaker(side,text,append=True)
             cursor=self.dialogue.textCursor()
             cursor.movePosition(QTextCursor.End)
             cursor.movePosition(QTextCursor.PreviousCharacter,QTextCursor.MoveAnchor,2)
@@ -787,6 +863,7 @@ class Window(QWidget):
             self.listen_to(side,track)
             self.speakers[side].track=track
             self.waveform.track=track
+            if self.recorder is not None:self.recorder.set_waveform(track)
             if track is not None:self.duo_status.setToolTip('')
         if event=='audio_unavailable':
             self.duo_status.setText('Audio unavailable · Continuing in text and retrying next turn. Check Windows sound output.')
@@ -794,6 +871,9 @@ class Window(QWidget):
         if event=='rest':
             self.listener_track=None
             self.highlight()
+            if self.recorder is not None:
+                self.recorder.set_speaker(None)
+                self.recorder.set_waveform(None)
         if event=='exported':
             outcome,path=value
             self.duo_status.setText(outcome+'   ·   Saved '+pathlib.Path(path).name)
@@ -806,8 +886,22 @@ class Window(QWidget):
             self.stage.show()
             self.listener_track=None
             for face in self.speakers:face.reset_feeling()
+            self.record_timer.stop()
+            rec=self.recorder
+            self.recorder=None
             self.discussion=None;self.studio_state();self.highlight();self.busy=False;self.controls()
-            if self.closing_window:QTimer.singleShot(0,self.close)
+            if rec is not None:
+                self.finalizing_recording=True
+                self.controls()
+                self.duo_status.setText('Finalizing YouTube MP4 video…')
+                def _finalize(r=rec):
+                    try:
+                        saved=r.finish()
+                        self.events.recorded.emit(str(saved),'')
+                    except Exception as err:
+                        self.events.recorded.emit('',str(err))
+                threading.Thread(target=_finalize,daemon=True,name='podcast-mux').start()
+            elif self.closing_window:QTimer.singleShot(0,self.close)
 
     def _avatar_accent(self,index=None):
         idx=self.avatar.currentIndex() if index is None else index
@@ -890,11 +984,12 @@ class Window(QWidget):
         threading.Thread(target=_warm,daemon=True).start()
 
     def controls(self):
-        idle=not self.active and not self.busy
+        idle=not self.active and not self.busy and not self.finalizing_recording
         for w in [self.avatar,self.lang,self.model,self.web,self.new,self.clear,self.test,self.text,self.submit,*self.avatar_buttons]:
             w.setEnabled(idle)
         for widget in [self.mode,self.shuffle,self.begin,self.duo_lang,self.duo_web,self.agents,self.moderated,self.duration,self.length,self.text_only,self.markdown,self.choose_folder,self.duo_model]:
             widget.setEnabled(idle)
+        self._sync_record_option()
         self.topic.setEnabled(idle or self.discussion is not None)
         self.conclude.setEnabled(self.discussion is not None)
         self.halt.setEnabled(self.discussion is not None)
@@ -1169,9 +1264,9 @@ class Window(QWidget):
                 self.turn(pcm=pcm);return
 
     def closeEvent(self,event):
-        if self.discussion:
+        if self.discussion or self.finalizing_recording:
             self.closing_window=True
-            self.stop_discussion()
+            if self.discussion:self.stop_discussion()
             event.ignore()
             return
         animation.close()

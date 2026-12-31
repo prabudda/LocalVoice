@@ -1,5 +1,6 @@
 *.exe
 *.wav
+*.mp4
 *.log
 speech/
 speech.zip
